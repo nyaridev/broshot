@@ -97,14 +97,15 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-; The first page: the box under its text. Off on a new PC, as the app's own setting is; over an installed copy it shows
-; what's set now.
+; The first page: the box under its text. Checked on a new PC; over an installed copy it shows what's set now.
 Function WelcomeShow
   ${If} $Start == ""
-    StrCpy $Start ${BST_UNCHECKED}
-    ReadRegStr $0 HKCU "${RUN}" "${ENTRY}"
+    StrCpy $Start ${BST_CHECKED}
+    ReadRegStr $0 HKCU "${UNINSTALL}" "UninstallString"
+    ReadRegStr $1 HKCU "${RUN}" "${ENTRY}"
     ${If} $0 != ""
-      StrCpy $Start ${BST_CHECKED}
+    ${AndIf} $1 == ""
+      StrCpy $Start ${BST_UNCHECKED}
     ${EndIf}
   ${EndIf}
   ${NSD_CreateCheckbox} 120u 178u 195u 12u "Start ${NAME} with Windows"
