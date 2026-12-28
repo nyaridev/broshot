@@ -1,0 +1,61 @@
+# Manual check
+
+What `scripts/check.py` and `scripts/smoke.py` can't cover: the real screen, the real keyboard, other programs, and the
+installer. Run it before a release, and after a change to the part it covers. `start-dev.bat sample` is enough for most.
+
+## Capture
+
+- [ ] The hotkey for an area freezes the screen at once, in front of everything, and arrow keys and Escape work without a
+      click first. Three times in a row, too.
+- [ ] The selection reaches every monitor, also with different scaling on each. The magnifier and the size are right on
+      both, and a selection across two monitors has no seam.
+- [ ] "Window" follows the window under the pointer, and leaves out its shadow.
+- [ ] The full screen is the one with the pointer. The last area is the same area again.
+- [ ] With "Include the mouse pointer" the pointer is there, at the right place and size.
+- [ ] After a delay of 5 seconds an open menu is on the picture.
+- [ ] From the Capture page the window is out of the way in time, and comes back.
+- [ ] **HDR on:** colors are as on the screen, not washed out.
+- [ ] **A game in full screen,** exclusive and borderless: the picture isn't black. Note what the game does when the
+      selection opens.
+- [ ] The next screenshot doesn't have Broshot's own card on it.
+
+## Hotkeys
+
+- [ ] With Greenshot running, Broshot says Print Screen is taken, and "Use free keys" gives keys that work. Greenshot still
+      works.
+- [ ] Settings hears Print Screen, alone and with Ctrl, Alt and Shift, and nothing else reacts to it meanwhile.
+
+## After a screenshot
+
+- [ ] The picture pastes into a chat, a browser, Paint and Word. The text pastes into Notepad.
+- [ ] The card shows at the bottom right of the monitor with the pointer, takes no focus from what's typed in, stays under
+      the pointer, and each of its buttons works.
+- [ ] "Ask for a preset" opens at the pointer. A click elsewhere saves with the usual preset.
+- [ ] A preset on a USB drive that's out: the screenshot is in the safe folder and the card says why.
+
+## The window
+
+- [ ] It spreads out from its middle as it opens and draws back as it closes or minimizes. Pages fade; nothing slides in.
+- [ ] Every edge and corner resizes it smoothly, over a full library too. The header drags, snaps and maximizes it.
+- [ ] A right click on the header, a screenshot, a field and selected text each opens the app's own menu.
+- [ ] Text on a picture can be selected with the mouse and copied, and the marked letters are the ones under it.
+- [ ] The editor draws where the mouse is, also with the window on a monitor with another scale.
+- [ ] Delete puts the file in Windows' trash.
+- [ ] Theme: System follows Windows when its color mode changes. No flash of the other theme at start.
+
+## Tray and taskbar
+
+- [ ] The tray icon and the taskbar icon are sharp on a light and a dark taskbar.
+- [ ] A click on the tray icon opens the window, a right click the menu, and each row works. No menu is on a screenshot
+      taken from it.
+- [ ] A right click on the taskbar button offers the screenshots, the library, Settings and Quit.
+
+## Installer and updates
+
+Updates need a key and a published release (`AGENTS.md`, Releasing).
+
+- [ ] It installs without asking for an administrator. After signing in again with "Start Broshot with Windows" on,
+      Broshot is in the tray without a window and its hotkeys work.
+- [ ] Without the internet, the first screenshot is read.
+- [ ] Uninstalled from Windows' settings, the app is gone, and settings and screenshots stay.
+- [ ] A newer release is offered. "Update and restart" installs it and opens it by itself.
