@@ -50,7 +50,6 @@ fn icon_of(view: View) -> &'static Icon {
     match view {
         View::Capture => &icons::CAMERA,
         View::Library => &icons::IMAGES,
-        View::Presets => &icons::FOLDER_SETTINGS,
         View::Settings => &icons::SETTINGS,
     }
 }

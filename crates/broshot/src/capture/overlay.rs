@@ -118,7 +118,7 @@ fn point(lparam: LPARAM) -> (i32, i32) {
 
 fn key(key: WPARAM) -> Option<Input> {
     // SAFETY: asks for a number.
-    let far = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
+    let far = !cfg!(test) && unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
     Some(match key as u16 {
         VK_ESCAPE => Input::Cancel,
         VK_RETURN | VK_SPACE => Input::Enter,

@@ -165,7 +165,7 @@ fn settle(s: &mut App, shot: Shot, kept: Kept, after: After, tx: &mut Tx) {
         let only_there = path.is_none();
         if !editor::open(s, shot.clone(), path) && only_there {
             // The editor holds another one with marks that aren't saved, so this one goes to a file instead.
-            let preset = s.settings.picked().clone();
+            let preset = s.settings.in_use();
             keep(s, shot, Some(preset), After { save: true, ..NOTHING });
         }
         app::open(s);
@@ -187,7 +187,7 @@ fn taken(s: &mut App, taken: Taken, tx: &mut Tx) {
         s.shots.choosing.push(shot);
         return chooser::show(s);
     }
-    let preset = after.save.then(|| s.settings.picked().clone());
+    let preset = after.save.then(|| s.settings.in_use());
     keep(s, shot, preset, after);
     tx.live_only();
 }
@@ -202,8 +202,14 @@ pub fn heard(s: &mut App, event: Event, tx: &mut Tx) {
             card::show(s, Says::warning("No screenshot was taken", why));
             come_back(s);
         }
-        Event::Hotkeys(standing) => s.standing = Some(standing),
-        Event::Heard(keys) => hotkeys::heard(s, keys),
+        Event::Hotkeys(standing) => {
+            tx.instant();
+            s.standing = Some(standing);
+        }
+        Event::Heard(keys) => {
+            tx.instant();
+            hotkeys::heard(s, keys);
+        }
     }
 }
 
@@ -213,11 +219,14 @@ pub fn chosen(s: &mut App, picked: chooser::Picked) {
     let after = s.settings.capture.after;
     for shot in std::mem::take(&mut s.shots.choosing) {
         let preset = match picked {
-            chooser::Picked::Preset(id) => s.settings.presets.iter().find(|preset| preset.id == id).cloned(),
+            chooser::Picked::Preset(id) => {
+                let picked = s.settings.presets.iter().find(|preset| preset.id == id);
+                picked.map(|preset| s.settings.placed(preset))
+            }
             chooser::Picked::Usual => None,
             chooser::Picked::Drop => continue,
         };
-        let preset = preset.unwrap_or_else(|| s.settings.picked().clone());
+        let preset = preset.unwrap_or_else(|| s.settings.in_use());
         keep(s, shot, Some(preset), after);
     }
     if picked == chooser::Picked::Drop {
@@ -274,14 +283,14 @@ pub fn was_read(s: &mut App, shot: Shot, reading: Result<Reading, String>, with_
 /// Saves an edited screenshot that has no file yet, as the settings say for a new one.
 pub fn save_edited(s: &mut App, shot: Shot, tx: &mut Tx) {
     let after = After { save: true, copy: s.settings.capture.after.copy, ..NOTHING };
-    let preset = s.settings.picked().clone();
+    let preset = s.settings.in_use();
     keep(s, shot, Some(preset), after);
     tx.live_only();
 }
 
 /// Tries again to save what couldn't be, in `folder` when one was picked.
 pub fn save_lost(s: &mut App, folder: Option<PathBuf>) {
-    let mut preset = s.settings.picked().clone();
+    let mut preset = s.settings.in_use();
     if let Some(folder) = folder {
         preset.folder = folder;
     }

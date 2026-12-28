@@ -78,9 +78,8 @@ fn page(s: &App, look: &Rc<Look>, layer: &mut Vec<El>) -> (String, El) {
         return ("viewer".into(), viewer);
     }
     let page = match s.view {
-        View::Capture => capture_page::view(s, look, layer),
+        View::Capture => capture_page::view(s, look),
         View::Library => library::view(s, look, layer),
-        View::Presets => presets::view(s, look),
         View::Settings => settings_page::view(s, look),
     };
     (format!("view-{:?}", s.view), page)
@@ -127,6 +126,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         window.child(folders::first_run(s, &look))
     };
 
+    presets::dialog(s, &look, &mut layer);
+    folders::question(s, &look, &mut layer);
     library::question(s, &look, &mut layer);
     leaving::dialog(s, &look, &mut layer);
     window = window.children(menu::view(s, &look, &mut layer)).children(text_menu::view(s, &look, &mut layer));

@@ -62,6 +62,11 @@ impl Room {
         self.width.get()
     }
 
+    /// The window's height, for what's open over it: the view runs at each step of a resize then.
+    pub fn height(&self) -> f32 {
+        self.height.get()
+    }
+
     /// The window has another size: says whether the view has to run for it.
     pub fn resize(&self, width: f32, height: f32) -> bool {
         self.width.set(width);

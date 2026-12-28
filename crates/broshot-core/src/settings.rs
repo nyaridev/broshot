@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::Area;
@@ -28,6 +28,8 @@ const RETRIES: usize = 10;
 const RETRY: Duration = Duration::from_millis(50);
 /// The longest wait before a capture, in seconds.
 pub const LONGEST_DELAY: u32 = 30;
+/// How many hotkeys one capture can have.
+pub const MOST_HOTKEYS: usize = 4;
 
 // ── State ─────────────────────────────────
 /// Settings files that couldn't be read, until a save has put them aside.
@@ -55,6 +57,7 @@ pub struct Settings {
 pub struct Preset {
     pub id: u32,
     pub name: String,
+    /// A folder of its own; without one it saves in the screenshots folder.
     pub folder: PathBuf,
     pub pattern: String,
     pub format: Format,
@@ -88,14 +91,18 @@ pub struct After {
     pub choose: bool,
 }
 
-/// The keys that work everywhere, as `ctrl+shift+4`; none for a capture that has no key.
+/// The keys that work everywhere, as `ctrl+shift+4`: any of a capture's own takes it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Hotkeys {
-    pub area: Option<String>,
-    pub window: Option<String>,
-    pub screen: Option<String>,
-    pub again: Option<String>,
+    #[serde(deserialize_with = "keys")]
+    pub area: Vec<String>,
+    #[serde(deserialize_with = "keys")]
+    pub window: Vec<String>,
+    #[serde(deserialize_with = "keys")]
+    pub screen: Vec<String>,
+    #[serde(deserialize_with = "keys")]
+    pub again: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -110,7 +117,9 @@ pub struct Mirage {
 pub struct Library {
     /// The first-run question about the folder was answered.
     pub ready: bool,
-    /// Folders the library shows besides the presets' own, such as one a preset used to have.
+    /// The screenshots folder: where every preset without a folder of its own saves.
+    pub folder: PathBuf,
+    /// Folders the library shows besides those screenshots go to, such as the one before.
     pub folders: Vec<PathBuf>,
 }
 
@@ -165,7 +174,7 @@ impl Default for After {
 
 impl Default for Hotkeys {
     fn default() -> Hotkeys {
-        let key = |key: &str| Some(key.to_string());
+        let key = |key: &str| vec![key.to_string()];
         Hotkeys {
             area: key("printscreen"),
             window: key("alt+printscreen"),
@@ -183,8 +192,8 @@ impl Default for Mirage {
 
 impl Default for Preferences {
     fn default() -> Preferences {
-        // An app for screenshots has to run to hear its keys, so closing keeps it.
-        Preferences { check_for_updates: true, start_with_system: false, close_to_tray: true }
+        // An app for screenshots has to run to hear its keys, so it starts with Windows and closing keeps it.
+        Preferences { check_for_updates: true, start_with_system: true, close_to_tray: true }
     }
 }
 
@@ -204,6 +213,20 @@ impl Default for Settings {
 }
 
 // ── Private helpers ───────────────────────
+/// A capture's hotkeys; files from before it could have several hold one, or none.
+fn keys<'de, D: Deserializer<'de>>(saved: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Many(Vec<String>),
+        One(Option<String>),
+    }
+    Ok(match Saved::deserialize(saved)? {
+        Saved::Many(keys) => keys,
+        Saved::One(key) => key.into_iter().collect(),
+    })
+}
+
 fn part<T: DeserializeOwned + Default>(saved: &Value, name: &str) -> T {
     T::deserialize(&saved[name]).unwrap_or_default()
 }
@@ -248,6 +271,17 @@ impl Settings {
             self.preset = self.presets[0].id;
         }
         self.capture.delay = self.capture.delay.min(LONGEST_DELAY);
+        let Hotkeys { area, window, screen, again } = &mut self.hotkeys;
+        [area, window, screen, again].into_iter().for_each(|keys| keys.truncate(MOST_HOTKEYS));
+        // Files from before there was one screenshots folder: the one captures went to is it.
+        if self.library.folder.as_os_str().is_empty() {
+            self.library.folder = self.picked().folder.clone();
+        }
+        for preset in &mut self.presets {
+            if preset.folder == self.library.folder {
+                preset.folder = PathBuf::new();
+            }
+        }
     }
 
     /// An id no preset has.
@@ -260,9 +294,37 @@ impl Settings {
         self.presets.iter().find(|preset| preset.id == self.preset).unwrap_or(&self.presets[0])
     }
 
+    /// `preset` with the folder it saves in.
+    pub fn placed(&self, preset: &Preset) -> Preset {
+        let own = !preset.folder.as_os_str().is_empty();
+        let folder = if own { &preset.folder } else { &self.library.folder };
+        Preset { folder: folder.clone(), ..preset.clone() }
+    }
+
+    /// The preset captures use, with the folder it saves in.
+    pub fn in_use(&self) -> Preset {
+        self.placed(self.picked())
+    }
+
+    /// Uses another screenshots folder. The library goes on showing the one before, as its screenshots are still there.
+    pub fn move_to(&mut self, folder: PathBuf) {
+        let before = std::mem::replace(&mut self.library.folder, folder);
+        self.library.folders.retain(|other| *other != self.library.folder);
+        self.keep_showing(before);
+        self.repair();
+    }
+
+    /// Adds a folder to those the library shows, unless it's shown already.
+    pub fn keep_showing(&mut self, folder: PathBuf) {
+        if !folder.as_os_str().is_empty() && !self.folders().iter().any(|shown| folder.starts_with(shown)) {
+            self.library.folders.push(folder);
+        }
+    }
+
     /// The folders the library shows, each once, without those inside another.
     pub fn folders(&self) -> Vec<PathBuf> {
-        let all = self.presets.iter().map(|preset| &preset.folder).chain(&self.library.folders);
+        let presets = self.presets.iter().map(|preset| &preset.folder);
+        let all = presets.chain([&self.library.folder]).chain(&self.library.folders);
         let mut all: Vec<&PathBuf> = all.filter(|folder| !folder.as_os_str().is_empty()).collect();
         all.sort();
         let mut folders: Vec<PathBuf> = Vec::new();
@@ -336,11 +398,12 @@ mod tests {
         settings.preset = 4;
         settings.capture = Capture { pointer: true, delay: 3, all_screens: true, ..Capture::default() };
         settings.capture.after = After { save: false, copy: true, copy_text: true, edit: true, choose: true };
-        settings.hotkeys.again = None;
+        settings.hotkeys.again = Vec::new();
+        settings.hotkeys.area.push("ctrl+shift+4".into());
         settings.mirage = Mirage { on: false, rules: vec![Rule { find: "faktura".into(), tag: "invoice".into() }] };
-        settings.library = Library { ready: true, folders: vec!["D:/old".into()] };
+        settings.library = Library { ready: true, folder: "D:/shots".into(), folders: vec!["D:/old".into()] };
         settings.look = Look { theme: Theme::Dark, native_frame: true };
-        settings.preferences = Preferences { check_for_updates: false, start_with_system: true, close_to_tray: false };
+        settings.preferences = Preferences { check_for_updates: false, start_with_system: false, close_to_tray: false };
         save(&dir, &settings).unwrap();
         assert_eq!(load(&dir), settings);
         assert_eq!(settings.picked().name, "Work");
@@ -401,9 +464,43 @@ mod tests {
     }
 
     #[test]
+    fn an_older_file_gets_one_folder_and_lists_of_hotkeys() {
+        let settings = read(&json!({
+            "presets": [
+                { "id": 1, "name": "A", "folder": "C:/shots" },
+                { "id": 2, "name": "B", "folder": "C:/bugs" },
+                { "id": 3, "name": "C", "folder": "C:/shots" },
+            ],
+            "preset": 3,
+            "hotkeys": { "area": "ctrl+r", "window": null, "screen": ["f9", "alt+f9"] },
+        }));
+        let own: Vec<_> = settings.presets.iter().map(|preset| preset.folder.to_str().unwrap()).collect();
+        assert_eq!((settings.library.folder.to_str(), own), (Some("C:/shots"), vec!["", "C:/bugs", ""]));
+        assert_eq!(settings.in_use().folder, PathBuf::from("C:/shots"));
+        assert_eq!(settings.placed(&settings.presets[1]).folder, PathBuf::from("C:/bugs"));
+        let Hotkeys { area, window, screen, again } = &settings.hotkeys;
+        assert_eq!((area.join(" "), window.len(), screen.join(" ")), ("ctrl+r".into(), 0, "f9 alt+f9".into()));
+        assert_eq!(*again, Hotkeys::default().again);
+    }
+
+    #[test]
+    fn another_screenshots_folder_leaves_the_one_before_in_the_library() {
+        let mut settings = Settings::default();
+        settings.move_to("D:/shots".into());
+        assert!(settings.library.folders.is_empty(), "there was none before");
+        settings.move_to("D:/new/place".into());
+        assert_eq!(settings.library.folders, [PathBuf::from("D:/shots")]);
+        // The folder above shows the one before.
+        settings.move_to("D:/new".into());
+        assert_eq!(settings.library.folders, [PathBuf::from("D:/shots")]);
+        settings.move_to("D:/shots".into());
+        assert_eq!(settings.library.folders, [PathBuf::from("D:/new")]);
+    }
+
+    #[test]
     fn the_library_shows_each_folder_once() {
         let mut settings = Settings::default();
-        assert!(settings.folders().is_empty(), "a preset without a folder has nothing to show");
+        assert!(settings.folders().is_empty(), "there's no folder yet");
         settings.presets[0].folder = "C:/shots/work".into();
         settings.library.folders = vec!["C:/shots".into(), "C:/shots two".into(), "C:/shots/work".into()];
         assert_eq!(settings.folders(), [PathBuf::from("C:/shots"), "C:/shots two".into()]);

@@ -9,7 +9,7 @@ use crate::fake::{self, window};
 #[test]
 fn the_header_switches_pages_and_settings_goes_back() {
     let mut rt = window(fake::app());
-    for (tab, view) in [("Library", View::Library), ("Presets", View::Presets), ("Capture", View::Capture)] {
+    for (tab, view) in [("Library", View::Library), ("Capture", View::Capture)] {
         rt.click_by_role("tab", tab);
         assert_eq!(rt.state.view, view);
         rt.frame(0.3);
@@ -46,7 +46,7 @@ fn the_pages_stay_in_the_windows_middle() {
         for width in [crate::MIN_SIZE.0, 1200.0, 2560.0] {
             rt.set_viewport((width, 800.0), 1.0);
             (0..3).for_each(|_| _ = rt.frame(0.1));
-            let (left, right) = (across(&rt, "pages-Capture").0, across(&rt, "pages-Presets").1);
+            let (left, right) = (across(&rt, "pages-Capture").0, across(&rt, "pages-Library").1);
             assert!(((left + right) / 2.0 - width / 2.0).abs() < 0.6, "{width}: from {left} to {right}");
             let apart = across(&rt, "brand").1 < left && right < across(&rt, "open-settings").0;
             assert!(apart, "{width}: they overlap");
@@ -90,9 +90,9 @@ fn a_change_in_settings_shows_at_once_and_is_saved_once_it_settled() {
 
 #[test]
 fn what_is_typed_for_a_preset_is_taken_over() {
-    let mut rt = window(App { view: View::Presets, ..fake::app() });
+    let mut rt = window(fake::app());
     rt.poll = Some(crate::app::poll);
-    rt.click_by_role("button", "Invoices");
+    rt.click("edit-preset-2");
     rt.frame(0.1);
     rt.frame(0.1);
     rt.update(|_, tx| tx.focus("preset-name", true));

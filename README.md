@@ -27,14 +27,17 @@ There's no release yet. To build the installer:
 
 ## Use
 
-1. Choose a folder for your screenshots at the first start.
+1. Choose a folder for your screenshots at the first start. **Settings** changes it later; the library goes on showing the
+   one before.
 2. Press a hotkey: Print Screen for an area, with Alt for a window, with Ctrl for the full screen, with Shift for the last
-   area. If another app has them, such as Greenshot, Broshot says so and offers free ones.
+   area. In **Settings**, click a hotkey and press the new keys; the plus adds one more. If another app has them, such as
+   Greenshot, Broshot says so and offers free ones.
 3. In the selection, drag with the mouse, fine-tune with the arrow keys, and cancel with Escape.
 4. A small card says where the picture went. On the **Capture** page you choose what happens then: save, copy the picture,
    copy its text, open the editor, or ask for a preset.
 
-**Presets** hold a folder, a file name, a format (PNG, JPG or WebP) and its quality. A `/` in the name makes a subfolder.
+**Presets** hold a file name, a format (PNG, JPG or WebP) with its quality, and a folder of their own if you like. Click one
+on the **Capture** page to use it, and its pencil to change it. A `/` in the name makes a subfolder.
 
 **When a folder is missing or full,** the screenshot goes to a safe folder in Broshot's own data, and Broshot says so.
 

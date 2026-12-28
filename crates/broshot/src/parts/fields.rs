@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 
 use iro_ui::headless::{NumberFieldState, SelectState};
-use iro_ui::rune::{El, Icon, Key, KeyEvent, Tx, el, row};
+use iro_ui::rune::{El, Icon, Key, KeyEvent, Tx, row};
 use iro_ui::style::Look;
-use iro_ui::{Chip, NumberField, SelectOption, SingleSelect, tooltip};
+use iro_ui::{Chip, ChipSize, NumberField, SelectOption, SingleSelect, tooltip};
 
 use crate::app::App;
 use crate::theme::px;
@@ -32,7 +32,6 @@ pub struct Toggle {
     pub icon: &'static Icon,
     /// What it is, on hover.
     pub about: &'static str,
-    pub count: Option<usize>,
     pub on: bool,
 }
 
@@ -101,19 +100,14 @@ pub fn toggles(
     look: &Look,
     key: &str,
     label: &str,
-    locked: bool,
     options: impl IntoIterator<Item = Toggle>,
     change: impl Fn(&mut App, &'static str) + Clone + 'static,
 ) -> El {
     let chips = options.into_iter().map(|option| {
-        let mut chip = Chip::new(option.label).key(format!("{key}-{}", option.label)).icon(option.icon);
-        if let Some(count) = option.count {
-            chip = chip.count(count);
-        }
+        let chip = Chip::new(option.label).key(format!("{key}-{}", option.label)).icon(option.icon);
         let (label, change) = (option.label, change.clone());
-        let chip = chip.selected(option.on).on_press(move |s: &mut App| change(s, label));
+        let chip = chip.size(ChipSize::Sm).selected(option.on).on_press(move |s: &mut App| change(s, label));
         tooltip(chip.build(look), option.about)
     });
-    let chips = row().flex_wrap().gap(px(look, "--iro-space-2")).role("group").label(label).children(chips);
-    if locked { el().opacity(0.5).inert().child(chips) } else { chips }
+    row().flex_wrap().gap(px(look, "--iro-space-2")).role("group").label(label).children(chips)
 }

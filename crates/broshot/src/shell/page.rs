@@ -14,7 +14,7 @@ use crate::theme::px;
 
 // ── Constants ─────────────────────────────
 /// How wide a page's content gets, in points: one with tiles, and one to read down.
-pub const WIDE: f32 = 1120.0;
+pub const WIDE: f32 = 880.0;
 pub const COLUMN: f32 = 760.0;
 
 // ── Types ─────────────────────────────────

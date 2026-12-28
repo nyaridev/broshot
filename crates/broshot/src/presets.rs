@@ -1,98 +1,85 @@
-//! Presets page: the ways to save on the left, and the one that's open on the right: its folder, how files are named, and
-//! their format. The name shows as it would come out while it's typed.
+//! Presets: the ways to save. On the Capture page a press on one uses it for the next screenshots, and each says where its
+//! files go and what they are. Its pencil opens the dialog that changes it; what's typed there shows at once.
 
 // ── Imports ───────────────────────────────
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use broshot_core::names::{self, TOKENS};
 use broshot_core::picture::Format;
 use broshot_core::settings::Preset;
 use chrono::Local;
-use iro_ui::rune::{El, TextEdit, Tx, col, el, row};
+use iro_ui::rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row};
 use iro_ui::style::Look;
 use iro_ui::{
-    Button, Chip, ChipSize, Field, ListItem, Panel, Segmented, SegmentedOption, SegmentedSize, Size, Slider, TextField,
-    Variant, icons, tooltip,
+    Button, Chip, ChipSize, Dialog, Field, IconButton, ListItem, Segmented, SegmentedOption, SegmentedSize, Size,
+    Slider, TextField, Variant, icons, tooltip,
 };
 
-use crate::app::{App, View};
-use crate::shell::page;
-use crate::theme::{px, title, unhovered, words};
+use crate::app::App;
+use crate::parts::rows::card_with;
+use crate::theme::{color, px, words};
 use crate::{folders, format};
 
 // ── Constants ─────────────────────────────
-/// The list's width, in points.
-const LIST: f32 = 230.0;
-/// Under this width of the window the list is over the form.
-const NARROW: f32 = 760.0;
+const WIDTH: f32 = 520.0;
+/// The dialog's title and buttons, and the room left around it, in points.
+const AROUND: f32 = 210.0;
+/// Room for the focus rings of what's at the form's edges.
+const RING: f32 = 3.0;
 
 // ── State ─────────────────────────────────
 #[derive(Default)]
 pub struct State {
-    /// The preset that's open, by its id; none for the one captures use.
-    open: Option<u32>,
+    /// The preset whose dialog is open, by its id.
+    pub editing: Option<u32>,
     /// Its name and pattern as they're typed, and whose they are.
     name: TextEdit,
     pattern: TextEdit,
     typed_of: Option<u32>,
-    /// Why the folder of the first run can't be used.
-    pub folder_error: Option<String>,
 }
 
 // ── Private helpers ───────────────────────
-fn open(s: &App) -> &Preset {
-    let id = s.presets.open.unwrap_or(s.settings.preset);
-    s.settings.presets.iter().find(|preset| preset.id == id).unwrap_or(s.settings.picked())
+fn open(s: &App) -> Option<&Preset> {
+    s.settings.presets.iter().find(|preset| Some(preset.id) == s.presets.editing)
 }
 
 fn change(s: &mut App, change: impl FnOnce(&mut Preset)) {
-    let id = open(s).id;
-    if let Some(preset) = s.settings.presets.iter_mut().find(|preset| preset.id == id) {
+    let id = s.presets.editing;
+    if let Some(preset) = s.settings.presets.iter_mut().find(|preset| Some(preset.id) == id) {
         change(preset);
     }
 }
 
-fn select(s: &mut App, id: u32) {
-    s.presets.open = Some(id);
-}
-
+/// Gives the open preset a folder of its own; the screenshots folder is none of its own. The library goes on showing the
+/// one it had: its screenshots are still there.
 fn set_folder(s: &mut App, folder: PathBuf) {
-    let before = open(s).folder.clone();
-    change(s, |preset| preset.folder = folder);
-    keep_folder(s, before);
-}
-
-/// The library goes on showing a folder that no preset has any more: its screenshots are still there.
-fn keep_folder(s: &mut App, folder: PathBuf) {
-    let covered = s.settings.folders().iter().any(|other| folder.starts_with(other));
-    if !folder.as_os_str().is_empty() && !covered {
-        s.settings.library.folders.push(folder);
-    }
+    let folder = if folder == s.settings.library.folder { PathBuf::new() } else { folder };
+    let mut before = PathBuf::new();
+    change(s, |preset| before = std::mem::replace(&mut preset.folder, folder));
+    s.settings.keep_showing(before);
     crate::library::look(s);
 }
 
 fn add(s: &mut App) {
-    let like = open(s).clone();
+    let like = s.settings.picked().clone();
     let id = s.settings.free_id();
     let taken = |name: &str| s.settings.presets.iter().any(|preset| preset.name == name);
     let name = (1..).map(|n| if n == 1 { "New preset".into() } else { format!("New preset {n}") });
     let name: String = name.into_iter().find(|name| !taken(name)).unwrap_or_default();
     s.settings.presets.push(Preset { id, name, ..like });
-    select(s, id);
+    s.presets.editing = Some(id);
 }
 
 /// Takes the open preset away; its screenshots stay, in the library too.
 fn remove(s: &mut App) {
-    if s.settings.presets.len() < 2 {
-        return;
-    }
-    let (id, folder) = (open(s).id, open(s).folder.clone());
+    let Some(Preset { id, folder, .. }) = open(s).cloned().filter(|_| s.settings.presets.len() > 1) else { return };
     s.settings.presets.retain(|preset| preset.id != id);
     if s.settings.preset == id {
         s.settings.preset = s.settings.presets[0].id;
     }
-    s.presets.open = None;
-    keep_folder(s, folder);
+    s.presets.editing = None;
+    s.settings.keep_showing(folder);
+    crate::library::look(s);
 }
 
 /// A made-up screenshot, to show what a pattern makes of it.
@@ -100,57 +87,41 @@ fn example() -> names::Shot {
     names::Shot { taken: Local::now(), app: "Firefox".into(), title: "Invoice 2026".into(), width: 1920, height: 1080 }
 }
 
-/// Where the next screenshot would go, from the preset's folder on.
-fn preview(preset: &Preset) -> String {
-    let path = names::path(&preset.pattern, &preset.folder, &example(), &preset.name);
-    let inside = path.strip_prefix(&preset.folder).unwrap_or(&path);
+/// Where the next screenshot would go, from the name of the preset's folder on.
+fn preview(s: &App, preset: &Preset) -> String {
+    let folder = s.settings.placed(preset).folder;
+    let path = names::path(&preset.pattern, &folder, &example(), &preset.name);
+    let inside = folder.parent().and_then(|above| path.strip_prefix(above).ok()).unwrap_or(&path);
     format!("{}.{}", format::path(inside), preset.format.extension())
 }
 
-fn shown(folder: &Path) -> String {
-    if folder.as_os_str().is_empty() { "No folder yet".into() } else { format::path(folder) }
+/// A preset's format, with its quality where it has one.
+fn kind(preset: &Preset) -> String {
+    let name = preset.format.name();
+    if preset.format.has_quality() { format!("{name} {}%", preset.quality) } else { name.into() }
 }
 
-fn list(s: &App, look: &Look) -> El {
-    let now = open(s).id;
-    let mut before = None;
-    let rows: Vec<El> = s
-        .settings
-        .presets
-        .iter()
-        .map(|preset| {
-            let id = preset.id;
-            let item = ListItem::new(preset.name.as_str()).key(format!("preset-{id}")).icon(&icons::FOLDER);
-            let item = if id == s.settings.preset { item.description("Used for screenshots") } else { item };
-            let item = item.selected(id == now).on_press(move |s: &mut App| select(s, id));
-            let item = if let Some(before) = before { item.follows(before == now) } else { item };
-            before = Some(id);
-            item.build(look)
-        })
-        .collect();
-    let new = Button::new("New preset").key("new-preset").size(Size::Sm).icon(&icons::PLUS).on_press(add);
-    let rows = col().w_full().role("list").label("Presets").children(rows);
-    col().w_full().gap(px(look, "--iro-space-3")).child(rows).child(row().child(new.build(look)))
-}
-
-fn form(s: &App, look: &Look) -> El {
-    let preset = open(s);
-    let small = px(look, "--iro-space-2");
-    let field =
-        |label: &str, control: El| Field::new(label).build(look, &["iro-input"], |_, _| control.w_full()).w_full();
-
-    let name = TextField::new("preset-name", &s.presets.name).label("Name").on_edit(|s: &mut App| &mut s.presets.name);
-    let folder = words(look, shown(&preset.folder), "--iro-text-sm", "--iro-fg").wrap_anywhere().selectable(true);
-    let browse = Button::new("Choose").key("preset-folder").size(Size::Sm).icon(&icons::FOLDER_OPEN);
+fn folder_line(s: &App, look: &Look, preset: &Preset) -> El {
+    let own = !preset.folder.as_os_str().is_empty();
+    let (place, about) = if own {
+        (format::path(&preset.folder), None)
+    } else {
+        ("The screenshots folder".into(), Some(format::path(&s.settings.library.folder)))
+    };
+    let small = |text: String| words(look, text, "--iro-text-xs", "--iro-fg-3").wrap_anywhere();
+    let place = words(look, place, "--iro-text-sm", "--iro-fg").wrap_anywhere();
+    let place = col().grow(1.0).min_w(0.0).child(place).children(about.map(small));
+    let browse = Button::new("Another folder").key("preset-folder").size(Size::Sm).icon(&icons::FOLDER_OPEN);
     let browse =
         browse.on_press(|_: &mut App, tx: &mut Tx| folders::pick(tx, "Choose a folder for this preset", set_folder));
-    let folder = row()
-        .w_full()
-        .gap(small)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(folder))
-        .child(browse.build(look));
+    let usual = Button::new("Use the usual one").key("preset-usual-folder").size(Size::Sm).variant(Variant::Ghost);
+    let usual = own.then(|| usual.on_press(|s: &mut App| set_folder(s, PathBuf::new())).build(look));
+    let line = row().w_full().gap(px(look, "--iro-space-2")).items_center();
+    line.child(place).children(usual).child(browse.build(look))
+}
 
+fn pattern_lines(s: &App, look: &Look, preset: &Preset) -> El {
+    let small = px(look, "--iro-space-2");
     let wrong = names::problem(&s.presets.pattern.text);
     let pattern = TextField::new("preset-pattern", &s.presets.pattern).label("File name").mono(true);
     let pattern = pattern.invalid(wrong.is_some()).on_edit(|s: &mut App| &mut s.presets.pattern).build(look).w_full();
@@ -160,14 +131,16 @@ fn form(s: &App, look: &Look) -> El {
         });
         tooltip(chip.build(look), about)
     });
-    let chips = row().w_full().flex_wrap().gap(small).role("group").label("Fields for the name").children(chips);
+    let chips = row().w_full().flex_wrap().gap(small / 2.0).role("group").label("Fields for the name").children(chips);
     let line = match &wrong {
-        Some(why) => words(look, why.as_str(), "--iro-text-sm", "--iro-danger").role("alert"),
-        None => words(look, preview(preset), "--iro-text-sm", "--iro-fg-2").selectable(true),
+        Some(why) => words(look, why.as_str(), "--iro-text-xs", "--iro-danger").role("alert"),
+        None => words(look, preview(s, preset), "--iro-text-xs", "--iro-fg-2").selectable(true),
     };
     let hint = words(look, "A slash makes a subfolder.", "--iro-text-xs", "--iro-fg-3");
-    let pattern = col().w_full().gap(small).child(pattern).child(line.wrap_anywhere()).child(chips).child(hint);
+    col().w_full().gap(small).child(pattern).child(line.wrap_anywhere()).child(chips).child(hint)
+}
 
+fn format_line(look: &Look, preset: &Preset) -> El {
     let formats = Format::ALL.map(|format| SegmentedOption::new(format.name(), format.name()));
     let format =
         Segmented::new("preset-format", &formats, preset.format.name()).size(SegmentedSize::Sm).label("Format");
@@ -176,57 +149,43 @@ fn form(s: &App, look: &Look) -> El {
             change(s, |preset| preset.format = format);
         }
     });
-    let quality = preset.format.has_quality().then(|| {
+    // Beside the formats, in room of one height, so the dialog keeps its own.
+    let beside = if preset.format.has_quality() {
         let slider =
             Slider::new("preset-quality", f32::from(preset.quality)).range(1.0, 100.0).step(1.0).label("Quality");
-        slider
-            .on_change(|s: &mut App, quality: f32| change(s, |preset| preset.quality = quality.round() as u8))
-            .build(look)
-    });
-    let about = (!preset.format.has_quality())
-        .then(|| words(look, "PNG keeps every pixel as it was.", "--iro-text-sm", "--iro-fg-3"));
-    let format = col()
-        .w_full()
-        .gap(small)
-        .items_start()
-        .child(format.build(look))
-        .children(quality.map(El::w_full))
-        .children(about);
+        let slider =
+            slider.on_change(|s: &mut App, quality: f32| change(s, |preset| preset.quality = quality.round() as u8));
+        slider.build(look).w_full()
+    } else {
+        words(look, "Keeps every pixel as it was.", "--iro-text-xs", "--iro-fg-3")
+    };
+    let beside = col().grow(1.0).min_w(0.0).min_h(px(look, "--iro-space-6") * 1.5).justify_center().child(beside);
+    row().w_full().gap(px(look, "--iro-space-4")).items_center().child(format.build(look)).child(beside)
+}
 
-    let id = preset.id;
-    let used = id == s.settings.preset;
-    let use_it =
-        Button::new(if used { "Used for screenshots" } else { "Use for screenshots" }).key("use-preset").size(Size::Sm);
-    let use_it = use_it.variant(Variant::Primary).disabled(used).on_press(move |s: &mut App| s.settings.preset = id);
-    let away = Button::new("Remove").key("remove-preset").size(Size::Sm).variant(Variant::Ghost).icon(&icons::TRASH);
-    let away = away.disabled(s.settings.presets.len() < 2).on_press(remove);
-    let end = row()
+fn form(s: &App, look: &Look, preset: &Preset) -> El {
+    let field =
+        |label: &str, control: El| Field::new(label).build(look, &["iro-input"], |_, _| control.w_full()).w_full();
+    let name = TextField::new("preset-name", &s.presets.name).label("Name").on_edit(|s: &mut App| &mut s.presets.name);
+    col()
         .w_full()
-        .gap(small)
-        .items_center()
-        .child(use_it.build(look))
-        .child(el().grow(1.0))
-        .child(away.build(look));
-
-    let inside = col()
-        .w_full()
-        .gap(px(look, "--iro-space-5"))
-        .child(title(look, preset.name.as_str()).truncate())
+        .gap(px(look, "--iro-space-4"))
         .child(field("Name", name.build(look)))
-        .child(field("Folder", folder))
-        .child(field("File name", pattern))
-        .child(field("Format", format))
-        .child(end);
-    unhovered(Panel::new().build(look, |_| inside).w_full())
+        .child(field("Folder", folder_line(s, look, preset)))
+        .child(field("File name", pattern_lines(s, look, preset)))
+        .child(field("Format", format_line(look, preset)))
 }
 
 // ── Public API ────────────────────────────
-/// Keeps the open preset and what's typed for it the same. Says whether another one's fields have to be drawn.
+/// Keeps the preset whose dialog is open and what's typed for it the same. Says whether its fields have to be drawn.
 pub fn poll(s: &mut App) -> bool {
-    let id = open(s).id;
-    if s.presets.typed_of != Some(id) {
-        let preset = open(s).clone();
-        s.presets.typed_of = Some(id);
+    let Some(preset) = open(s) else {
+        s.presets.typed_of = None;
+        return false;
+    };
+    if s.presets.typed_of != Some(preset.id) {
+        let preset = preset.clone();
+        s.presets.typed_of = Some(preset.id);
         (s.presets.name, s.presets.pattern) = (TextEdit::new(preset.name), TextEdit::new(preset.pattern));
         return true;
     }
@@ -243,16 +202,42 @@ pub fn poll(s: &mut App) -> bool {
     false
 }
 
-pub fn view(s: &App, look: &Look) -> El {
-    let gap = px(look, "--iro-space-4");
-    let (list, form) = (list(s, look), form(s, look));
-    let both = if s.room.under(NARROW) {
-        col().w_full().gap(gap).child(list).child(form)
-    } else {
-        let list = col().w(LIST).min_w(LIST).child(list);
-        row().w_full().gap(gap * 1.5).items_start().child(list).child(col().grow(1.0).min_w(0.0).child(form))
+/// The presets on the Capture page; the marked one saves the next screenshots.
+pub fn list(s: &App, look: &Look) -> El {
+    let mut before = None;
+    let mut rows = Vec::new();
+    for preset in &s.settings.presets {
+        let (id, used) = (preset.id, preset.id == s.settings.preset);
+        let mark = icon(if used { &icons::CHECK_CIRCLE } else { &icons::CIRCLE }, 18.0);
+        let mark = mark.color(color(look, if used { "--iro-fg" } else { "--iro-fg-4" }));
+        let edit = IconButton::new(&icons::PENCIL, format!("Edit {}", preset.name)).key(format!("edit-preset-{id}"));
+        let edit = edit.on_press(move |s: &mut App| s.presets.editing = Some(id));
+        let item = ListItem::new(preset.name.as_str()).key(format!("preset-{id}")).start(move |_| mark);
+        let item = item.description(preview(s, preset)).meta(kind(preset)).selected(used);
+        let item = item.actions(move |c| edit.build(c)).on_press(move |s: &mut App| s.settings.preset = id);
+        let item = if let Some(before) = before { item.follows(before) } else { item };
+        before = Some(used);
+        rows.push(item.build(look));
+    }
+    let new = Button::new("New preset").key("new-preset").size(Size::Sm).variant(Variant::Ghost).icon(&icons::PLUS);
+    card_with(look, &icons::FOLDER_SETTINGS, "Presets", Some(new.on_press(add).build(look)), rows)
+}
+
+/// The dialog of the preset that's being changed.
+pub fn dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
+    let Some(preset) = open(s) else { return };
+    let height = (s.room.height() - AROUND).max(120.0);
+    let body = col().mx(-RING).my(-RING).max_h(height).scroll(ScrollSpec::default()).key("preset-form");
+    let body = col().w_full().child(body.child(form(s, look, preset).px(RING).py(RING)));
+    let away = Button::new("Remove").key("remove-preset").variant(Variant::Ghost).icon(&icons::TRASH);
+    let away = away.disabled(s.settings.presets.len() < 2).on_press(remove);
+    let done = Button::new("Done").key("preset-done").variant(Variant::Primary);
+    let done = done.on_press(|s: &mut App| s.presets.editing = None);
+    let footer = move |c: &std::rc::Rc<iro_ui::Computed>| {
+        row().w_full().items_center().child(away.build(c)).child(el().grow(1.0)).child(done.build(c))
     };
-    page::scrolling(s, look, View::Presets, 900.0, vec![both])
+    let dialog = Dialog::new("edit-preset", true).title("Edit preset").width(WIDTH).body(|_| body).footer(footer);
+    dialog.on_close(|s: &mut App| s.presets.editing = None).build(look, layer);
 }
 
 #[cfg(test)]
@@ -260,28 +245,47 @@ mod tests {
     use super::*;
     use crate::fake;
 
+    fn editing(id: u32) -> App {
+        let mut s = fake::app();
+        s.presets.editing = Some(id);
+        poll(&mut s);
+        s
+    }
+
+    #[test]
+    fn a_press_on_a_preset_uses_it() {
+        let mut rt = fake::window(fake::app());
+        rt.click("preset-3");
+        rt.frame(0.3);
+        assert_eq!((rt.state.settings.preset, rt.state.presets.editing), (3, None));
+        rt.click("edit-preset-2");
+        assert_eq!((rt.state.settings.preset, rt.state.presets.editing), (3, Some(2)));
+    }
+
     #[test]
     fn a_preset_that_moves_leaves_its_old_folder_in_the_library() {
-        let mut s = fake::app();
-        let before = open(&s).folder.clone();
-        set_folder(&mut s, "D:/new/place".into());
-        assert_eq!(s.settings.library.folders, [before]);
-        // Nothing is lost by moving up: the folder above shows the one before.
+        let mut s = editing(2);
+        let before = open(&s).unwrap().folder.clone();
         set_folder(&mut s, "D:/new".into());
-        assert_eq!(s.settings.library.folders.len(), 1);
+        assert_eq!(s.settings.library.folders, [before]);
+        // Back in the screenshots folder it follows that one.
+        let usual = s.settings.library.folder.clone();
+        set_folder(&mut s, usual);
+        assert_eq!(open(&s).unwrap().folder, PathBuf::new());
     }
 
     #[test]
     fn a_wrong_name_is_said_and_not_taken_over() {
-        let mut s = fake::app();
-        poll(&mut s);
+        let mut s = editing(1);
         s.presets.pattern = TextEdit::new("{nonsense}");
         poll(&mut s);
-        assert_eq!(open(&s).pattern, names::DEFAULT);
+        assert_eq!(open(&s).unwrap().pattern, names::DEFAULT);
         s.presets.pattern = TextEdit::new("{year}/{app}");
         poll(&mut s);
-        assert_eq!(open(&s).pattern, "{year}/{app}");
-        assert!(preview(open(&s)).ends_with("\\Firefox.png"), "{}", preview(open(&s)));
+        let preset = open(&s).unwrap();
+        assert_eq!(preset.pattern, "{year}/{app}");
+        let preview = preview(&s, preset);
+        assert!(preview.starts_with("Screenshots\\") && preview.ends_with("\\Firefox.png"), "{preview}");
     }
 
     #[test]
@@ -289,8 +293,9 @@ mod tests {
         let mut s = fake::app();
         let count = s.settings.presets.len();
         add(&mut s);
-        assert_eq!((s.settings.presets.len(), open(&s).name.as_str()), (count + 1, "New preset"));
+        assert_eq!((s.settings.presets.len(), open(&s).unwrap().name.as_str()), (count + 1, "New preset"));
         for _ in 0..count + 3 {
+            s.presets.editing = Some(s.settings.presets[0].id);
             remove(&mut s);
         }
         assert_eq!(s.settings.presets.len(), 1);

@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::ptr::null_mut;
 
-use broshot_core::settings::Hotkeys;
+use broshot_core::settings::{Hotkeys, MOST_HOTKEYS};
 use iro_ui::rune::Shortcut;
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WM_KEYDOWN, WM_SYSKEYDOWN,
+    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 // ── Constants ─────────────────────────────
@@ -68,6 +68,8 @@ const NAMED: [(&str, u32); 26] = [
     ("quote", 0xDE),
 ];
 const ESCAPE: u32 = 0x1B;
+const BACKSPACE: u32 = 0x08;
+const PRINT_SCREEN: u32 = 0x2C;
 /// The number a key is tried under, away from the captures' own.
 const TRY: i32 = 100;
 /// Apps that take Print Screen, by program.
@@ -91,17 +93,25 @@ pub enum Kind {
 /// How it went with a hotkey.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Standing {
-    /// There's none, or nothing was tried yet.
     #[default]
-    Off,
     Works,
     /// Another app has it: which one, when that's likely, and a free one to take instead.
-    Taken {
-        by: Option<&'static str>,
-        free: Option<String>,
-    },
+    Taken { by: Option<&'static str>, free: Option<String> },
     /// Windows can't use it.
     Wrong,
+}
+
+/// How it went with each hotkey of each capture, in the order of `Kind::ALL`.
+pub type Standings = [Vec<Standing>; 4];
+
+/// What was pressed while a new hotkey was waited for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
+    Keys(String),
+    /// Backspace: the hotkey goes.
+    Clear,
+    /// Escape: it stays as it was.
+    Cancel,
 }
 
 // ── Private helpers ───────────────────────
@@ -195,29 +205,33 @@ impl Kind {
         }
     }
 
-    /// The hotkey of this capture.
-    pub fn of(self, hotkeys: &Hotkeys) -> Option<&str> {
-        let own = match self {
+    /// The hotkeys of this capture.
+    pub fn of(self, hotkeys: &Hotkeys) -> &[String] {
+        match self {
             Kind::Area => &hotkeys.area,
             Kind::Window => &hotkeys.window,
             Kind::Screen => &hotkeys.screen,
             Kind::Again => &hotkeys.again,
-        };
-        own.as_deref()
+        }
     }
 
-    pub fn set(self, hotkeys: &mut Hotkeys, hotkey: Option<String>) {
+    pub fn of_mut(self, hotkeys: &mut Hotkeys) -> &mut Vec<String> {
         match self {
-            Kind::Area => hotkeys.area = hotkey,
-            Kind::Window => hotkeys.window = hotkey,
-            Kind::Screen => hotkeys.screen = hotkey,
-            Kind::Again => hotkeys.again = hotkey,
+            Kind::Area => &mut hotkeys.area,
+            Kind::Window => &mut hotkeys.window,
+            Kind::Screen => &mut hotkeys.screen,
+            Kind::Again => &mut hotkeys.again,
         }
+    }
+
+    /// The number the hotkey at `at` of this capture is registered under.
+    fn id(self, at: usize) -> i32 {
+        (self as usize * MOST_HOTKEYS + at + 1) as i32
     }
 
     /// The capture whose hotkey was pressed, by the number it's registered under.
     pub fn pressed(id: usize) -> Option<Kind> {
-        Kind::ALL.get(id.checked_sub(1)?).copied()
+        Kind::ALL.get(id.checked_sub(1)? / MOST_HOTKEYS).copied()
     }
 }
 
@@ -230,51 +244,68 @@ pub fn caps(hotkey: &str) -> Vec<String> {
 
 /// Lets go of every hotkey.
 pub fn release() {
-    (1..=Kind::ALL.len() as i32).for_each(unregister);
+    (1..Kind::Again.id(MOST_HOTKEYS)).for_each(unregister);
 }
 
 /// Registers the hotkeys in place of those before, for this thread; says how it went with each.
-pub fn apply(hotkeys: &Hotkeys) -> [Standing; 4] {
+pub fn apply(hotkeys: &Hotkeys) -> Standings {
     release();
-    let mut standing = Kind::ALL.map(|kind| {
-        let Some(hotkey) = kind.of(hotkeys) else { return Standing::Off };
-        match numbers(hotkey) {
+    let mut standings = Kind::ALL.map(|kind| {
+        let each = kind.of(hotkeys).iter().take(MOST_HOTKEYS).enumerate();
+        each.map(|(at, hotkey)| match numbers(hotkey) {
             None => Standing::Wrong,
-            Some(numbers) if register(kind as i32 + 1, numbers) => Standing::Works,
+            Some(numbers) if register(kind.id(at), numbers) => Standing::Works,
             Some(_) => Standing::Taken { by: None, free: None },
-        }
+        })
+        .collect::<Vec<_>>()
     });
-    if standing.iter().any(|one| matches!(one, Standing::Taken { .. })) {
+    if standings.iter().flatten().any(|one| matches!(one, Standing::Taken { .. })) {
         let taker = taker();
-        let used: Vec<&str> = Kind::ALL.iter().filter_map(|kind| kind.of(hotkeys)).collect();
-        let mut spare = SPARE.iter().filter(|key| !used.contains(key)).filter(|key| {
+        let used: Vec<&String> = Kind::ALL.iter().flat_map(|kind| kind.of(hotkeys)).collect();
+        let mut spare = SPARE.iter().filter(|key| !used.iter().any(|used| used == *key)).filter(|key| {
             let free = numbers(key).is_some_and(|numbers| register(TRY, numbers));
             unregister(TRY);
             free
         });
-        for one in &mut standing {
+        for one in standings.iter_mut().flatten() {
             if let Standing::Taken { by, free } = one {
                 (*by, *free) = (taker, spare.next().map(ToString::to_string));
             }
         }
     }
-    standing
+    standings
 }
 
 // ── Hearing a new one ─────────────────────
-/// What was pressed: a hotkey, or none for Escape.
-type Heard = Box<dyn Fn(Option<String>)>;
+type Tell = Box<dyn Fn(Heard)>;
 
 thread_local! {
-    static HEARD: RefCell<Option<Heard>> = const { RefCell::new(None) };
+    static TELL: RefCell<Option<Tell>> = const { RefCell::new(None) };
 }
 
 /// Hears the keys while it lives. They reach nobody else meanwhile.
 pub struct Listener(HHOOK);
 
+/// Never in a test, where it would be the keyboard someone works at meanwhile.
 fn is_down(key: u16) -> bool {
     // SAFETY: asks for a number.
-    unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
+    !cfg!(test) && unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
+}
+
+/// What a key does while a new hotkey is waited for, with the held keys as they're written (`ctrl+`); none for one that
+/// can't be part of a hotkey.
+fn meaning(key: u32, held: &str) -> Option<Heard> {
+    match key {
+        ESCAPE => Some(Heard::Cancel),
+        BACKSPACE if held.is_empty() => Some(Heard::Clear),
+        _ => Some(Heard::Keys(held.to_string() + &name(key)?)),
+    }
+}
+
+/// Whether this message is the press that counts. Windows says nothing of Print Screen but that it was let go.
+fn counts(key: u32, message: u32) -> bool {
+    let released = key == PRINT_SCREEN && matches!(message, WM_KEYUP | WM_SYSKEYUP);
+    released || matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN)
 }
 
 unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -284,22 +315,18 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
             return CallNextHookEx(null_mut(), code, wparam, lparam);
         }
         let key = (*std::ptr::with_exposed_provenance::<KBDLLHOOKSTRUCT>(lparam as usize)).vkCode;
-        let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        let shortcut = name(key).map(|name| {
-            let held = [
-                (is_down(VK_CONTROL), "ctrl+"),
-                (is_down(VK_MENU), "alt+"),
-                (is_down(VK_SHIFT), "shift+"),
-                (is_down(VK_LWIN) || is_down(VK_RWIN), "super+"),
-            ];
-            held.iter().filter(|(on, _)| *on).map(|(_, name)| *name).chain([name.as_str()]).collect::<String>()
-        });
+        let held = [
+            (is_down(VK_CONTROL), "ctrl+"),
+            (is_down(VK_MENU), "alt+"),
+            (is_down(VK_SHIFT), "shift+"),
+            (is_down(VK_LWIN) || is_down(VK_RWIN), "super+"),
+        ];
+        let held: String = held.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect();
         // Ctrl and the others go on, or Windows would think they're still held; so does a key that can't be used.
-        let heard = if key == ESCAPE { Some(None) } else { shortcut.map(Some) };
-        let Some(heard) = heard else { return CallNextHookEx(null_mut(), code, wparam, lparam) };
-        let usable = heard.as_ref().is_none_or(|hotkey| numbers(hotkey).is_some());
-        if down && usable {
-            HEARD.with_borrow(|tell| tell.iter().for_each(|tell| tell(heard.clone())));
+        let Some(heard) = meaning(key, &held) else { return CallNextHookEx(null_mut(), code, wparam, lparam) };
+        let usable = !matches!(&heard, Heard::Keys(hotkey) if numbers(hotkey).is_none());
+        if usable && counts(key, wparam as u32) {
+            TELL.with_borrow(|tell| tell.iter().for_each(|tell| tell(heard.clone())));
         }
         1
     }
@@ -307,8 +334,8 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 
 impl Listener {
     /// Hears keys on this thread, which has to take its messages meanwhile.
-    pub fn start(heard: impl Fn(Option<String>) + 'static) -> Option<Listener> {
-        HEARD.set(Some(Box::new(heard)));
+    pub fn start(tell: impl Fn(Heard) + 'static) -> Option<Listener> {
+        TELL.set(Some(Box::new(tell)));
         // SAFETY: `hook` has the type this kind asks for and is part of this program.
         let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), GetModuleHandleW(std::ptr::null()), 0) };
         (!hook.is_null()).then_some(Listener(hook))
@@ -319,7 +346,7 @@ impl Drop for Listener {
     fn drop(&mut self) {
         // SAFETY: set in `start`, on this thread.
         unsafe { UnhookWindowsHookEx(self.0) };
-        HEARD.set(None);
+        TELL.set(None);
     }
 }
 
@@ -363,10 +390,10 @@ mod tests {
             assert!(told.recv().unwrap(), "nobody else has it");
             move || {
                 let hotkeys = Hotkeys {
-                    area: Some(own.into()),
-                    window: Some(other.into()),
-                    screen: None,
-                    again: Some("x".into()),
+                    area: vec![own.into(), other.into()],
+                    window: Vec::new(),
+                    screen: vec!["x".into()],
+                    again: Vec::new(),
                 };
                 let standing = apply(&hotkeys);
                 release();
@@ -376,8 +403,45 @@ mod tests {
             }
         });
         let standing = holder.join().unwrap();
-        let Standing::Taken { free, .. } = &standing[0] else { panic!("{standing:?}") };
+        let [Standing::Taken { free, .. }, Standing::Works] = &standing[0][..] else { panic!("{standing:?}") };
         assert!(free.as_ref().is_some_and(|free| SPARE.contains(&free.as_str())));
-        assert_eq!(standing[1..], [Standing::Works, Standing::Off, Standing::Wrong]);
+        assert_eq!(standing[1..], [vec![], vec![Standing::Wrong], vec![]]);
+    }
+
+    #[test]
+    fn every_hotkey_takes_its_own_capture() {
+        for kind in Kind::ALL {
+            for at in 0..MOST_HOTKEYS {
+                assert_eq!(Kind::pressed(kind.id(at) as usize), Some(kind));
+            }
+        }
+        assert_eq!((Kind::pressed(0), Kind::pressed(TRY as usize)), (None, None));
+    }
+
+    /// Windows tells nobody that Print Screen went down, so what the hook hears is that it came up.
+    #[test]
+    fn print_screen_is_heard_when_its_let_go() {
+        let heard = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let own = heard.clone();
+        TELL.set(Some(Box::new(move |one| own.borrow_mut().push(one))));
+        let send = |key: u32, message: u32| {
+            let key = KBDLLHOOKSTRUCT { vkCode: key, ..Default::default() };
+            let at = (&raw const key).expose_provenance() as LPARAM;
+            // SAFETY: `key` is what the hook reads, and outlives the call.
+            unsafe { hook(HC_ACTION as i32, message as WPARAM, at) }
+        };
+        assert_eq!(send(PRINT_SCREEN, WM_KEYUP), 1, "nobody else gets it");
+        send(0x41, WM_KEYDOWN);
+        send(0x78, WM_KEYDOWN);
+        send(0x78, WM_KEYUP);
+        send(BACKSPACE, WM_KEYDOWN);
+        send(ESCAPE, WM_KEYDOWN);
+        TELL.set(None);
+        let keys = |keys: &str| Heard::Keys(keys.into());
+        // A letter alone would be taken from every app.
+        assert_eq!(*heard.borrow(), [keys("printscreen"), keys("f9"), Heard::Clear, Heard::Cancel]);
+        assert_eq!(meaning(PRINT_SCREEN, "ctrl+shift+"), Some(keys("ctrl+shift+printscreen")));
+        assert_eq!(meaning(BACKSPACE, "ctrl+"), Some(keys("ctrl+backspace")));
+        assert_eq!(meaning(u32::from(VK_CONTROL), "ctrl+"), None);
     }
 }

@@ -12,7 +12,7 @@ use broshot_core::settings::{self, Settings};
 use iro_ui::rune::{AppHandle, KeyEvent, LaunchArgs, Tx, task};
 use iro_ui::{Toast, ToastTone, Toasts};
 
-use crate::capture::{self, Captures, Kind, Standing};
+use crate::capture::{self, Captures, Kind, Standings};
 use crate::parts::room::Room;
 use crate::parts::{fields, menu};
 use crate::pictures::{self, Pictures};
@@ -31,7 +31,6 @@ pub enum View {
     #[default]
     Capture,
     Library,
-    Presets,
     Settings,
 }
 
@@ -50,9 +49,9 @@ pub struct App {
     pub view: View,
     pub captures: Captures,
     /// How Windows took each hotkey; none before the first answer.
-    pub standing: Option<[Standing; 4]>,
-    /// The capture whose new hotkey is being pressed.
-    pub listening: Option<Kind>,
+    pub standing: Option<Standings>,
+    /// The hotkey that's being pressed anew: its capture, and its place among that one's.
+    pub listening: Option<(Kind, usize)>,
     pub reader: Reader,
     pub shots: shots::State,
     pub library: library::State,
@@ -61,6 +60,7 @@ pub struct App {
     /// The screenshot being edited, in every page's place.
     pub editor: Option<editor::State>,
     pub presets: presets::State,
+    pub folders: folders::State,
     pub settings_page: settings_page::State,
     pub pictures: Pictures,
     pub fields: fields::State,
@@ -106,14 +106,13 @@ struct Live {
 
 // ── Public API ────────────────────────────
 impl View {
-    pub const PAGES: [View; 3] = [View::Capture, View::Library, View::Presets];
-    pub const ALL: [View; 4] = [View::Capture, View::Library, View::Presets, View::Settings];
+    pub const PAGES: [View; 2] = [View::Capture, View::Library];
+    pub const ALL: [View; 3] = [View::Capture, View::Library, View::Settings];
 
     pub fn name(self) -> &'static str {
         match self {
             View::Capture => "Capture",
             View::Library => "Library",
-            View::Presets => "Presets",
             View::Settings => "Settings",
         }
     }
@@ -178,6 +177,7 @@ impl App {
             viewer: None,
             editor: None,
             presets: presets::State::default(),
+            folders: folders::State::default(),
             settings_page: settings_page::State::default(),
             fields: fields::State::default(),
             menu: None,
@@ -271,7 +271,7 @@ pub fn do_pick(s: &mut App, pick: Pick, tx: &mut Tx) {
                 show(s, if pick == Pick::Library { View::Library } else { View::Settings });
             }
         }
-        Pick::Folder => folders::open(s, s.settings.picked().folder.clone(), tx),
+        Pick::Folder => folders::open(s, s.settings.in_use().folder, tx),
         Pick::Quit => leaving::quit(s, tx),
     }
 }

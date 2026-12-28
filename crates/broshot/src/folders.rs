@@ -1,5 +1,5 @@
-//! Folders: picking one in Windows' picker, opening one, and the first-run screen, which asks where screenshots go. Nothing
-//! is written before the user says so.
+//! Folders: the screenshots folder, asked for at the first run and changed in Settings; picking any folder in Windows'
+//! picker, and opening one. Nothing is written into a folder before the user says so.
 
 // ── Imports ───────────────────────────────
 use std::path::{Path, PathBuf};
@@ -9,13 +9,28 @@ use iro_ui::style::Look;
 use iro_ui::{BannerTone, Button, EmptyState, Variant, icons};
 
 use crate::app::App;
-use crate::shell::{Notice, center};
+use crate::shell::{Confirm, Notice, center};
 use crate::theme::px;
 use crate::{format, library};
 
 // ── Constants ─────────────────────────────
 /// The folder that's offered, in the user's Pictures.
 const USUAL: &str = "Broshot";
+
+// ── State ─────────────────────────────────
+#[derive(Default)]
+pub struct State {
+    /// The picked folder, waiting for a yes.
+    asking: Option<Asked>,
+    /// Why the last one can't be used.
+    error: Option<String>,
+}
+
+struct Asked {
+    folder: PathBuf,
+    /// Something is in it already.
+    filled: bool,
+}
 
 // ── Private helpers ───────────────────────
 /// The user's Pictures folder, wherever Windows has it.
@@ -35,31 +50,54 @@ fn pictures() -> Option<PathBuf> {
     }
 }
 
-/// Takes `folder` for the first preset, once it's there and can be written to.
-fn set_up(s: &mut App, folder: PathBuf) {
-    let own = folder.clone();
-    let make = move |_| {
-        std::fs::create_dir_all(&own).map_err(|error| format!("Can't make {}: {error}", format::path(&own)))?;
-        tempfile_in(&own).map_err(|error| format!("Can't save in {}: {error}", format::path(&own)))
-    };
-    s.jobs.run("set up", make, move |s, made, _| match made {
-        Ok(()) => ready(s, folder),
-        Err(why) => s.presets.folder_error = Some(why),
-    });
-}
-
 /// Writes a file and takes it away again, as only that says whether a folder can be written to.
-fn tempfile_in(folder: &Path) -> std::io::Result<()> {
+fn try_in(folder: &Path) -> std::io::Result<()> {
     let file = folder.join(format!(".broshot-{}", std::process::id()));
     std::fs::write(&file, b"")?;
     std::fs::remove_file(&file)
 }
 
+/// Looks at a folder that was picked, then asks about it.
+fn picked(s: &mut App, folder: PathBuf) {
+    s.folders.error = None;
+    if folder == s.settings.library.folder {
+        return;
+    }
+    let own = folder.clone();
+    let work = move |_| {
+        try_in(&own).map_err(|error| format!("Can't save in {}: {error}", format::path(&own)))?;
+        Ok(std::fs::read_dir(&own).is_ok_and(|mut inside| inside.next().is_some()))
+    };
+    s.jobs.run("look at the folder", work, move |s, looked, _| match looked {
+        Ok(filled) => s.folders.asking = Some(Asked { folder, filled }),
+        Err(why) => s.folders.error = Some(why),
+    });
+}
+
+/// Makes the folder that's offered and uses it: the button named it, so nothing is asked.
+fn use_usual(s: &mut App, folder: PathBuf) {
+    let own = folder.clone();
+    let make = move |_| {
+        let made = std::fs::create_dir_all(&own).and_then(|()| try_in(&own));
+        made.map_err(|error| format!("Can't save in {}: {error}", format::path(&own)))
+    };
+    s.jobs.run("make the folder", make, move |s, made, _| match made {
+        Ok(()) => ready(s, folder),
+        Err(why) => s.folders.error = Some(why),
+    });
+}
+
 fn ready(s: &mut App, folder: PathBuf) {
-    s.presets.folder_error = None;
-    s.settings.presets[0].folder = folder;
+    s.folders = State::default();
+    s.settings.move_to(folder);
     s.settings.library.ready = true;
     library::look(s);
+}
+
+fn yes(s: &mut App) {
+    if let Some(asked) = s.folders.asking.take() {
+        ready(s, asked.folder);
+    }
 }
 
 // ── Public API ────────────────────────────
@@ -71,6 +109,11 @@ pub fn pick(tx: &mut Tx, title: &str, then: impl FnOnce(&mut App, PathBuf) + 'st
         Ok(None) => {}
         Err(why) => s.fail("Couldn't open the folder picker", why.to_string(), tx),
     });
+}
+
+/// Lets the user pick the screenshots folder.
+pub fn choose(tx: &mut Tx) {
+    pick(tx, "Choose a folder for screenshots", picked);
 }
 
 /// Opens a folder in Explorer.
@@ -90,26 +133,56 @@ pub fn reveal(s: &mut App, file: PathBuf, tx: &mut Tx) {
     }
 }
 
+/// Why the folder that was picked last can't be used.
+pub fn error(s: &App, look: &Look) -> Option<El> {
+    s.folders.error.as_ref().map(|why| Notice::new(BannerTone::Danger, why.as_str()).build(look))
+}
+
+/// Asks before the picked folder is used.
+pub fn question(s: &App, look: &Look, layer: &mut Vec<El>) {
+    let Some(asked) = &s.folders.asking else { return };
+    let mut about = Vec::new();
+    if asked.filled {
+        about.push("This folder isn't empty. Nothing in it is moved or deleted, and its pictures show in the library.");
+    }
+    about.push(if s.ready() {
+        "The screenshots you have stay where they are, and stay in the library."
+    } else {
+        "You can change it later in Settings."
+    });
+    let question = Confirm {
+        key: "folder",
+        title: format!("Save screenshots in {}?", format::path(&asked.folder)),
+        description: about.join(" "),
+        confirm: "Use this folder",
+        variant: Variant::Primary,
+        busy: false,
+    };
+    question.build(look, layer, |s: &mut App| s.folders.asking = None, yes);
+}
+
 /// The first-run screen.
 pub fn first_run(s: &App, look: &Look) -> El {
     // A picture shows no folder of this PC.
     let usual = if s.jobs.window().is_some() { pictures() } else { Some("C:/Users/you/Pictures".into()) };
     let usual = usual.map(|pictures| pictures.join(USUAL));
-    let shown = usual.as_ref().map(|folder| format::path(folder));
-    let own = Button::new("Choose a folder").key("choose-folder");
-    let own = own.on_press(|_: &mut App, tx: &mut Tx| pick(tx, "Choose a folder for screenshots", set_up));
-    let head = EmptyState::new("Where should screenshots go?").icon(&icons::CAMERA);
-    let head = if let Some(shown) = shown { head.text(shown) } else { head };
-    let head = head.action(|c| match usual {
-        Some(folder) => {
-            let use_it = Button::new("Use this folder").key("use-folder").variant(Variant::Primary);
-            let use_it = use_it.on_press(move |s: &mut App| set_up(s, folder.clone()));
-            vec![use_it.build(c), own.build(c)]
-        }
-        None => vec![own.variant(Variant::Primary).build(c)],
+    let own = Button::new("Choose a folder").key("choose-folder").variant(Variant::Primary);
+    let own = own.on_press(|_: &mut App, tx: &mut Tx| choose(tx));
+    let usual = usual.map(|folder| {
+        let name = folder.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
+        let button = Button::new(format!("Use {name}\\{USUAL}")).key("use-folder");
+        button.on_press(move |s: &mut App| use_usual(s, folder.clone()))
     });
-    let error = s.presets.folder_error.as_ref().map(|why| Notice::new(BannerTone::Danger, why.as_str()).build(look));
-    center(look, col().max_w(560.0).gap(px(look, "--iro-space-4")).child(head.build(look)).children(error))
+    let head = EmptyState::new("Broshot").icon(&icons::CAMERA).text("Choose where your screenshots go.");
+    let head = head.action(|c| [Some(own), usual].into_iter().flatten().map(|button| button.build(c)).collect());
+    let column = col().max_w(560.0).gap(px(look, "--iro-space-4")).child(head.build(look));
+    center(look, column.children(error(s, look)))
+}
+
+/// A folder was picked, for scenes and tests.
+#[cfg(any(test, debug_assertions))]
+pub fn pretend(s: &mut App, folder: &str, filled: bool) {
+    s.folders.asking = Some(Asked { folder: folder.into(), filled });
 }
 
 #[cfg(test)]
@@ -120,14 +193,23 @@ mod tests {
     #[test]
     fn the_first_run_asks_and_then_shows_the_pages() {
         let mut s = fake::app();
-        s.settings.library.ready = false;
+        s.settings.library = Default::default();
         let mut rt = fake::window(s);
         assert!(rt.elements().iter().all(|e| e.role != "tab"), "no pages yet");
-        rt.click_by_role("button", "Use this folder");
-        rt.update(|s, _| ready(s, "C:/path/to/Screenshots".into()));
+        rt.click("choose-folder");
+        rt.frame(0.1);
+        rt.resolve_file_dialog(None).expect("the picker is open");
+        rt.update(|s, _| pretend(s, "C:/path/to/Pictures", true));
+        rt.frame(0.5);
+        rt.click("folder-cancel");
+        rt.frame(0.5);
+        assert!(!rt.state.ready(), "nothing changes without a yes");
+        rt.update(|s, _| pretend(s, "C:/path/to/Pictures", true));
+        rt.frame(0.5);
+        rt.click("folder-confirm");
         rt.frame(0.5);
         assert!(rt.elements().iter().any(|e| e.role == "tab"));
-        assert_eq!(rt.state.settings.picked().folder, PathBuf::from("C:/path/to/Screenshots"));
+        assert_eq!(rt.state.settings.in_use().folder, PathBuf::from("C:/path/to/Pictures"));
     }
 
     #[test]

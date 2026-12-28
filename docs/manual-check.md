@@ -23,7 +23,8 @@ installer. Run it before a release, and after a change to the part it covers. `s
 
 - [ ] With Greenshot running, Broshot says Print Screen is taken, and "Use free keys" gives keys that work. Greenshot still
       works.
-- [ ] Settings hears Print Screen, alone and with Ctrl, Alt and Shift, and nothing else reacts to it meanwhile.
+- [ ] Settings hears Print Screen, alone and with Ctrl, Alt and Shift, and nothing else reacts to it meanwhile. Windows
+      only tells that it was let go, so the tests make that up. Both hotkeys of a capture that has two work.
 
 ## After a screenshot
 
@@ -54,8 +55,8 @@ installer. Run it before a release, and after a change to the part it covers. `s
 
 Updates need a key and a published release (`AGENTS.md`, Releasing).
 
-- [ ] It installs without asking for an administrator. After signing in again with "Start Broshot with Windows" on,
-      Broshot is in the tray without a window and its hotkeys work.
+- [ ] It installs without asking for an administrator. "Start Broshot with Windows" is ticked on a new PC. After signing in
+      again with it on, Broshot is in the tray without a window and its hotkeys work.
 - [ ] Without the internet, the first screenshot is read.
 - [ ] Uninstalled from Windows' settings, the app is gone, and settings and screenshots stay.
 - [ ] A newer release is offered. "Update and restart" installs it and opens it by itself.

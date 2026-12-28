@@ -18,6 +18,7 @@ use chrono::{Local, TimeZone};
 use crate::app::{App, Jobs, Scene, View, fonts};
 use crate::capture::{Kind, Standing};
 use crate::editor::{self, Tool};
+use crate::folders;
 use crate::parts::menu;
 use crate::shell::curtain;
 use crate::shots::Shot;
@@ -47,6 +48,14 @@ pub const SCENES: &[Scene] = &[
     ("capture-taken", |s| *s = with_taken_hotkey()),
     ("first-run", |s| *s = first_run()),
     ("first-run-dark", |s| *s = dark(first_run())),
+    ("first-run-asking", |s| {
+        *s = first_run();
+        folders::pretend(s, "C:/path/to/Pictures", true);
+    }),
+    ("folder-asking", |s| {
+        *s = dark(on(View::Settings));
+        folders::pretend(s, "D:/Screenshots", false);
+    }),
     ("library", |s| *s = library()),
     ("library-dark", |s| *s = dark(library())),
     ("library-reading", |s| {
@@ -93,8 +102,8 @@ pub const SCENES: &[Scene] = &[
         *s = editing(Tool::Box, None);
         s.editor.as_mut().unwrap().leaving = true;
     }),
-    ("presets", |s| *s = on(View::Presets)),
-    ("presets-dark", |s| *s = dark(on(View::Presets))),
+    ("preset", |s| *s = editing_preset(1)),
+    ("preset-dark", |s| *s = dark(editing_preset(3))),
     ("settings", |s| *s = on(View::Settings)),
     ("settings-dark", |s| *s = dark(on(View::Settings))),
     ("settings-taken", |s| {
@@ -103,7 +112,8 @@ pub const SCENES: &[Scene] = &[
     }),
     ("settings-listening", |s| {
         *s = on(View::Settings);
-        s.listening = Some(Kind::Window);
+        s.settings.hotkeys.area.push("ctrl+shift+4".into());
+        s.listening = Some((Kind::Window, 0));
     }),
     ("lost", |s| *s = with_lost()),
     ("update", |s| *s = updating(None)),
@@ -267,9 +277,19 @@ fn draw(which: usize) -> (Picture, Reading) {
         4 => vec![object("bicycle", [120.0, 220.0, 640.0, 470.0], 0.6)],
         _ => Vec::new(),
     };
+    // Not all of them are a whole screen: a tall one, a wide one and a tiny one.
+    let (width, height) = match which % SHOTS.len() {
+        3 => (560, 800),
+        5 => (640, 270),
+        7 => (150, 60),
+        _ => SIZE,
+    };
+    let from = if which % SHOTS.len() == 7 { (110, 105) } else { (0, 0) };
+    let part = Area { x: from.0, y: from.1, width, height };
+    let picture = sheet.picture.crop(part).expect("it's inside");
     let (_, _, description, _) = SHOTS[which % SHOTS.len()];
     let scene = if which == 2 { "outdoor, sea, sunset" } else { "computer interface, screenshot" };
-    (sheet.picture, Reading { lines, objects, scene: scene.into(), description: description.into() })
+    (picture, Reading { lines, objects, scene: scene.into(), description: description.into() })
 }
 
 /// Each made-up screenshot, drawn once.
@@ -292,8 +312,8 @@ fn entries(count: usize) -> Vec<Entry> {
             bytes: 184_320 + at as u64 * 913,
             modified: taken * 1000,
             taken,
-            width: SIZE.0,
-            height: SIZE.1,
+            width: DRAWN[at % SHOTS.len()].0.width,
+            height: DRAWN[at % SHOTS.len()].0.height,
             app: app.into(),
             title: title.into(),
             state: catalog::State::Read,
@@ -327,7 +347,14 @@ fn on(view: View) -> App {
 
 fn first_run() -> App {
     let mut s = app();
-    s.settings.library.ready = false;
+    s.settings.library = Default::default();
+    s
+}
+
+fn editing_preset(id: u32) -> App {
+    let mut s = app();
+    s.presets.editing = Some(id);
+    crate::presets::poll(&mut s);
     s
 }
 
@@ -346,17 +373,19 @@ pub fn sample(dir: &Path, count: usize) {
     }
     let folder = dir.join("Screenshots");
     std::fs::create_dir_all(&folder).expect("a folder for the sample");
-    let preset = Preset { folder, ..Preset::default() };
-    let mut settings = Settings { presets: vec![preset.clone()], ..Settings::default() };
+    let mut settings = Settings::default();
+    settings.move_to(folder);
     settings.library.ready = true;
+    let preset = settings.in_use();
     settings.mirage.rules = vec![Rule { find: "faktura".into(), tag: "invoice".into() }];
-    settings.preferences.check_for_updates = false;
     let mut catalog = Catalog::open(dir).expect("the sample's catalog");
     for at in 0..count {
         let (app, title, ..) = SHOTS[at % SHOTS.len()];
         let taken = Local::now() - chrono::Duration::minutes(at as i64 * 90);
-        let shot = names::Shot { taken, app: app.into(), title: title.into(), width: SIZE.0, height: SIZE.1 };
-        let saved = save::save(&DRAWN[at % SHOTS.len()].0, &preset, &shot, dir).expect("a screenshot of the sample");
+        let picture = &DRAWN[at % SHOTS.len()].0;
+        let (width, height) = (picture.width, picture.height);
+        let shot = names::Shot { taken, app: app.into(), title: title.into(), width, height };
+        let saved = save::save(picture, &preset, &shot, dir).expect("a screenshot of the sample");
         // As if just taken, so Mirage reads them. Thousands are for seeing the library, and wait to be asked for.
         if count <= 100 {
             library::add(&mut catalog, &saved.path, &shot, true, &settings.mirage.rules)
@@ -369,7 +398,7 @@ pub fn sample(dir: &Path, count: usize) {
 /// The app with presets, rules and a library, on the Capture page.
 pub fn app() -> App {
     let presets = vec![
-        Preset { folder: FOLDER.into(), ..Preset::default() },
+        Preset::default(),
         Preset {
             id: 2,
             name: "Invoices".into(),
@@ -387,16 +416,16 @@ pub fn app() -> App {
         },
     ];
     let mut settings = Settings { presets, ..Settings::default() };
+    settings.move_to(FOLDER.into());
     settings.look.theme = Theme::Light;
     settings.library.ready = true;
     settings.mirage.rules = vec![Rule { find: "faktura".into(), tag: "invoice".into() }];
     let mut s = App::new(Jobs::default(), settings, true);
-    s.standing = Some([Standing::Works, Standing::Works, Standing::Works, Standing::Works]);
+    s.standing = Some(std::array::from_fn(|_| vec![Standing::Works]));
     s.library.pretend(shelf(SHOTS.len()), (0, 0));
     for entry in entries(SHOTS.len()) {
         s.pictures.pretend(entry.path, entry.modified, &DRAWN[entry.id as usize - 1].0);
     }
-    crate::presets::poll(&mut s);
     s
 }
 
@@ -430,7 +459,8 @@ pub fn editing(tool: Tool, crop: Option<Area>) -> App {
 pub fn with_taken_hotkey() -> App {
     let mut s = app();
     let taken = |free: &str| Standing::Taken { by: Some("Greenshot"), free: Some(free.into()) };
-    s.standing = Some([taken("ctrl+shift+1"), taken("ctrl+shift+2"), Standing::Works, Standing::Works]);
+    let works = || vec![Standing::Works];
+    s.standing = Some([vec![taken("ctrl+shift+1")], vec![taken("ctrl+shift+2")], works(), works()]);
     s
 }
 

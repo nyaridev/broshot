@@ -27,7 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetTimer, TranslateMessage, WM_APP, WM_HOTKEY, WM_TIMER,
 };
 
-pub use keys::{Kind, Standing, caps};
+pub use keys::{Heard, Kind, Standing, Standings, caps};
 use overlay::Overlay;
 use paint::{Ink, Paint};
 use screens::Frozen;
@@ -59,10 +59,10 @@ pub enum Event {
     /// The user changed their mind.
     Cancelled,
     Failed(String),
-    /// How it went with each hotkey, in the order of `Kind::ALL`.
-    Hotkeys([Standing; 4]),
-    /// The keys that were pressed for a new hotkey; none for Escape.
-    Heard(Option<String>),
+    /// How it went with the hotkeys.
+    Hotkeys(Standings),
+    /// What was pressed for a new hotkey.
+    Heard(Heard),
 }
 
 enum Ask {
@@ -219,6 +219,10 @@ impl Work {
             self.listener = None;
             return self.use_hotkeys();
         }
+        // It goes on for another hotkey: a second listener would lose its ear when the first one goes.
+        if self.listener.is_some() {
+            return;
+        }
         // Its own hotkeys would be taken before the listener hears them.
         keys::release();
         self.listener = keys::Listener::start(move |keys| {
@@ -232,7 +236,7 @@ impl Work {
             });
         });
         if self.listener.is_none() {
-            (self.tell)(Event::Heard(None));
+            (self.tell)(Event::Heard(Heard::Cancel));
         }
     }
 

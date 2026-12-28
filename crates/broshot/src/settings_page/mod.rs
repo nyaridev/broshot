@@ -1,6 +1,7 @@
-//! Settings page: the look, starting and closing, hotkeys, Mirage with the user's own tags, the library's folders, and
-//! About with the app's own updates. How screenshots are saved is on the Presets page.
+//! Settings page: hotkeys, how a screenshot is taken, the screenshots folder, Mirage with the user's own tags, the look,
+//! starting and closing, and About with the app's own updates. How screenshots are saved is in the presets.
 
+mod capture;
 mod library;
 mod mirage;
 
@@ -13,7 +14,6 @@ use iro_ui::style::Look;
 use iro_ui::{Button, Computed, ProgressBar, Segmented, SegmentedOption, SegmentedSize, Size, icons};
 
 use crate::app::{App, View};
-use crate::capture::Kind;
 use crate::hotkeys;
 use crate::parts::rows::{card, setting, switch};
 use crate::preferences::{set, set_look, start_with_system};
@@ -70,10 +70,6 @@ fn starting_card(s: &App, look: &Look) -> El {
     card(look, &icons::APP_WINDOW, "Starting and closing", vec![start, close])
 }
 
-fn hotkeys_card(s: &App, look: &Look) -> El {
-    card(look, &icons::KEYBOARD, "Hotkeys", Kind::ALL.map(|kind| hotkeys::line(s, look, kind)).into())
-}
-
 fn about_card(s: &App, look: &Look) -> El {
     let state = &s.update;
     let gap = px(look, "--iro-space-2");
@@ -112,9 +108,10 @@ fn about_card(s: &App, look: &Look) -> El {
 // ── Public API ────────────────────────────
 pub fn view(s: &App, look: &Look) -> El {
     let cards = vec![
-        hotkeys_card(s, look),
-        mirage::card(s, look),
+        hotkeys::card(s, look),
+        capture::view(s, look),
         library::card(s, look),
+        mirage::card(s, look),
         look_card(s, look),
         starting_card(s, look),
         about_card(s, look),

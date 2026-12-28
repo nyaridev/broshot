@@ -3,7 +3,7 @@
 // ── Imports ───────────────────────────────
 use std::rc::Rc;
 
-use iro_ui::rune::{El, Icon, col};
+use iro_ui::rune::{El, Icon, col, el, row};
 use iro_ui::style::Look;
 use iro_ui::{Computed, ListItem, Panel, SectionTitle, Switch};
 
@@ -12,10 +12,19 @@ use crate::theme::{px, unhovered};
 
 /// A card with its title and its rows.
 pub fn card(look: &Look, icon: &'static Icon, title: &str, rows: Vec<El>) -> El {
+    card_with(look, icon, title, None, rows)
+}
+
+/// The same with a button at the end of the title's line.
+pub fn card_with(look: &Look, icon: &'static Icon, title: &str, action: Option<El>, rows: Vec<El>) -> El {
     let space = px(look, "--iro-space-3");
     // Wider by the rows' own inset, so names start with the title's icon and controls end where the card does.
     let list = col().mx(-space).mb(-space).children(rows);
     let title = SectionTitle::new(title).icon(icon).build(look);
+    let title = match action {
+        Some(action) => row().w_full().items_center().child(title).child(el().grow(1.0)).child(action),
+        None => title,
+    };
     let inside = col().w_full().gap(px(look, "--iro-space-1")).items_stretch().child(title).child(list);
     unhovered(Panel::new().build(look, |_| inside).w_full())
 }
