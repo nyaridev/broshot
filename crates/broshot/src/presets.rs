@@ -221,14 +221,14 @@ fn form(s: &App, look: &Look) -> El {
 }
 
 // ── Public API ────────────────────────────
-/// Keeps the open preset and what's typed for it the same.
-pub fn poll(s: &mut App) {
+/// Keeps the open preset and what's typed for it the same. Says whether another one's fields have to be drawn.
+pub fn poll(s: &mut App) -> bool {
     let id = open(s).id;
     if s.presets.typed_of != Some(id) {
         let preset = open(s).clone();
         s.presets.typed_of = Some(id);
         (s.presets.name, s.presets.pattern) = (TextEdit::new(preset.name), TextEdit::new(preset.pattern));
-        return;
+        return true;
     }
     let (name, pattern) = (s.presets.name.text.trim().to_string(), s.presets.pattern.text.clone());
     change(s, |preset| {
@@ -240,6 +240,7 @@ pub fn poll(s: &mut App) {
             preset.pattern = pattern;
         }
     });
+    false
 }
 
 pub fn view(s: &App, look: &Look) -> El {

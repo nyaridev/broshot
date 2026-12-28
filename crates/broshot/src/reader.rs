@@ -82,10 +82,10 @@ impl Work {
             }
             Ok(reading)
         });
-        let Now { shot, with_picture, .. } = now;
+        let Now { shot, path, with_picture } = now;
         self.window.update(move |s, _| {
             library::changed(s);
-            shots::was_read(s, shot, reading, with_picture);
+            shots::was_read(s, shot, reading, with_picture, path.is_none() && !with_picture);
         });
     }
 

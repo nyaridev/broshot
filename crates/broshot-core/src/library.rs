@@ -9,7 +9,7 @@ use std::time::UNIX_EPOCH;
 
 use chrono::{DateTime, Local};
 
-use crate::catalog::{Catalog, Entry, Found, New};
+use crate::catalog::{Catalog, Entry, Found, New, State};
 use crate::mirage::{self, Engine};
 use crate::names::Shot;
 use crate::picture::Format;
@@ -51,26 +51,33 @@ fn found(path: PathBuf) -> Option<Found> {
     Some(Found { path, bytes: about.len(), modified: millis(&about) })
 }
 
-/// Every screenshot in `folder` and the folders in it. A folder that can't be read is an error: its files aren't gone.
-fn walk(folder: &Path, files: &mut Vec<Found>) -> std::io::Result<()> {
-    let mut folders = vec![folder.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        for item in fs::read_dir(folder)? {
-            let item = item?;
-            // Windows gives these along with the name, so a file isn't opened for them. A link isn't followed: it could
-            // lead back up.
-            let kind = item.file_type()?;
-            if kind.is_dir() {
-                folders.push(item.path());
-            } else if kind.is_file()
-                && Format::of(Path::new(&item.file_name())).is_some()
-                && let Ok(about) = item.metadata()
-            {
-                files.push(Found { path: item.path(), bytes: about.len(), modified: millis(&about) });
-            }
+/// The screenshots right in `folder`, and the folders in it.
+fn list(folder: &Path, files: &mut Vec<Found>, folders: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for item in fs::read_dir(folder)? {
+        let item = item?;
+        // Windows gives these along with the name, so a file isn't opened for them. A link isn't followed: it could lead
+        // back up.
+        let kind = item.file_type()?;
+        if kind.is_dir() {
+            folders.push(item.path());
+        } else if kind.is_file()
+            && Format::of(Path::new(&item.file_name())).is_some()
+            && let Ok(about) = item.metadata()
+        {
+            files.push(Found { path: item.path(), bytes: about.len(), modified: millis(&about) });
         }
     }
     Ok(())
+}
+
+/// Every screenshot in `folder` and the folders in it. Those that can't be read go in `closed`: what's in them isn't gone.
+fn walk(folder: PathBuf, files: &mut Vec<Found>, closed: &mut Vec<PathBuf>) {
+    let mut folders = vec![folder];
+    while let Some(folder) = folders.pop() {
+        if list(&folder, files, &mut folders).is_err() {
+            closed.push(folder);
+        }
+    }
 }
 
 /// What a file says of itself; none when it isn't a picture.
@@ -79,6 +86,11 @@ fn look_at(found: &Found, waiting: bool) -> Option<New> {
     let note = save::note(&found.path).unwrap_or_default();
     let taken = found.modified / 1000;
     Some(New { found: found.clone(), taken, size, app: note.app, title: note.title, waiting })
+}
+
+/// A file that changed since `entry` was made: it was taken when it was, and is read again when it had been.
+fn changed(found: &Found, entry: &Entry) -> Option<New> {
+    look_at(found, entry.state != State::Unread).map(|new| New { taken: entry.taken, ..new })
 }
 
 fn counted<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usize)> {
@@ -105,23 +117,16 @@ fn tag_by_itself(catalog: &mut Catalog, entry: &Entry, rules: &[Rule]) -> Result
 /// shown and not read: a folder can hold years of pictures.
 pub fn scan(catalog: &mut Catalog, folders: &[PathBuf], rules: &[Rule]) -> Result<bool, String> {
     let known = catalog.known()?;
-    let (mut files, mut looked) = (Vec::new(), Vec::new());
-    for folder in folders {
-        let Ok(folder) = std::path::absolute(folder) else { continue };
-        let before = files.len();
-        match walk(&folder, &mut files) {
-            Ok(()) => looked.push(folder),
-            // An unplugged drive or a folder that's locked: what was known of it is kept as it is.
-            Err(_) => files.truncate(before),
-        }
+    // An unplugged drive or a folder that's locked: what was known of it is kept as it is.
+    let (mut files, mut closed) = (Vec::new(), Vec::new());
+    for folder in folders.iter().filter_map(|folder| std::path::absolute(folder).ok()) {
+        walk(folder, &mut files, &mut closed);
     }
     let there: HashSet<&Path> = files.iter().map(|file| file.path.as_path()).collect();
     let mut gone: Vec<&Found> = Vec::new();
     for (path, (found, present)) in &known {
-        // Out of every chosen folder counts as gone too, but an unplugged one's files stay in the list.
-        let chosen = folders.iter().filter_map(|folder| std::path::absolute(folder).ok());
-        let unreadable = chosen.filter(|folder| !looked.contains(folder)).any(|folder| path.starts_with(folder));
-        if *present && !unreadable && !there.contains(path.as_path()) {
+        // Out of every chosen folder counts as gone too.
+        if *present && !there.contains(path.as_path()) && !closed.iter().any(|folder| path.starts_with(folder)) {
             gone.push(found);
         }
     }
@@ -133,11 +138,8 @@ pub fn scan(catalog: &mut Catalog, folders: &[PathBuf], rules: &[Rule]) -> Resul
                     back.push(file.path.clone());
                 }
             }
-            // It changed in another program: Mirage reads it again when it had read it before.
-            Some(_) => {
-                let read = catalog.entry(&file.path)?.is_some_and(|entry| entry.state != Default::default());
-                new.extend(look_at(file, read));
-            }
+            // It changed in another program.
+            Some(_) => new.extend(catalog.entry(&file.path)?.and_then(|entry| changed(file, &entry))),
             None => {
                 let same = |old: &&Found| old.bytes == file.bytes && old.modified == file.modified;
                 let Some(at) = gone.iter().position(same) else {
@@ -182,6 +184,22 @@ pub fn read_next(
     go_on: impl FnMut() -> bool,
 ) -> Result<Option<i64>, String> {
     let Some(entry) = catalog.next_waiting()? else { return Ok(None) };
+    // The file may have changed or gone since the last look at the folders. What's read of it now would be thrown away, and
+    // it would wait forever.
+    match found(entry.path.clone()) {
+        None if entry.path.parent().is_some_and(Path::is_dir) => {
+            catalog.update(&[], &[entry.path])?;
+            return Ok(Some(entry.id));
+        }
+        Some(now) if (now.bytes, now.modified) != (entry.bytes, entry.modified) => {
+            match changed(&now, &entry) {
+                Some(new) => catalog.update(&[new], &[])?,
+                None => catalog.failed(entry.id)?,
+            }
+            return Ok(Some(entry.id));
+        }
+        _ => {}
+    }
     let read = Picture::read(&entry.path).and_then(|picture| mirage::read(&picture, engine, go_on));
     match read {
         Ok(None) => return Ok(None),
@@ -263,7 +281,6 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
-    use crate::catalog::State;
     use crate::settings::Preset;
 
     struct Home {
@@ -385,6 +402,56 @@ mod tests {
         let library = Library::load(&home.catalog).unwrap();
         assert_eq!(library.find(&Query { search: "hallo fakturą".into(), ..Query::default() }), (vec![0], 0));
         assert_eq!(library.find(&Query { search: "hello".into(), ..Query::default() }), (vec![0], 1));
+    }
+
+    #[test]
+    fn a_look_at_the_folders_leaves_a_new_screenshot_waiting() {
+        let mut home = Home::new();
+        let path = home.take("Notes", 10);
+        let shot = Shot { app: "Notes".into(), width: 10, height: 9, ..Shot::default() };
+        add(&mut home.catalog, &path, &shot, true, &[]).unwrap();
+        // The look began before the screenshot was added, so it takes it for new.
+        let late = look_at(&found(std::path::absolute(&path).unwrap()).unwrap(), false).unwrap();
+        home.catalog.update(&[late], &[]).unwrap();
+        let entry = home.catalog.entries().unwrap().remove(0);
+        assert_eq!((entry.state, entry.taken), (State::Waiting, shot.taken.timestamp()));
+    }
+
+    #[test]
+    fn a_file_that_changed_while_it_waited_is_read_as_it_is_and_only_once() {
+        let mut home = Home::new();
+        let (path, other) = (home.take("Notes", 10), home.take("Mail", 11));
+        let shot = Shot { app: "Notes".into(), ..Shot::default() };
+        for path in [&path, &other] {
+            add(&mut home.catalog, path, &shot, true, &[]).unwrap();
+        }
+        fs::write(&path, Picture::filled(30, 30, [1, 2, 3, 255]).encode(Format::Png, 90).unwrap()).unwrap();
+        fs::remove_file(&other).unwrap();
+        let mut rounds = 0;
+        while read_next(&mut home.catalog, &mut Hello(true), &[], || true).unwrap().is_some() {
+            rounds += 1;
+            assert!(rounds < 10, "it's read over and over");
+        }
+        let entries = home.catalog.entries().unwrap();
+        assert_eq!(entries.len(), 1, "the one that's gone doesn't wait");
+        assert_eq!((entries[0].state, entries[0].width), (State::Read, 30));
+        assert_eq!(entries[0].taken, shot.taken.timestamp(), "it was taken when it was");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_folder_hides_nothing_else() {
+        let mut home = Home::new();
+        let kept = home.take("Notes", 10);
+        home.take("Mail", 11);
+        home.scan();
+        // Listing `Notes` fails as it does for a folder of another user's.
+        let (mut files, mut closed) = (Vec::new(), Vec::new());
+        walk(home.shots().join("nowhere"), &mut files, &mut closed);
+        assert_eq!((files.len(), closed.len()), (0, 1));
+        walk(home.shots(), &mut files, &mut closed);
+        assert_eq!((files.len(), closed.len()), (2, 1));
+        assert!(files.iter().any(|file| file.path == kept));
     }
 
     fn made_up(count: usize) -> Library {

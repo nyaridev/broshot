@@ -181,8 +181,9 @@ impl Catalog {
         rows.map_err(wrong)?.collect::<Result<_, _>>().map_err(wrong)
     }
 
-    /// Adds files, or brings what's known of them up to date when they changed; tags by hand stay. `gone` aren't there
-    /// any more.
+    /// Adds files, or brings what's known of them up to date when they changed; tags by hand stay. One that's known as it
+    /// is stays as it is, unless it's to be read: a look at the folders may find a screenshot that was added meanwhile.
+    /// `gone` aren't there any more.
     pub fn update(&mut self, new: &[New], gone: &[PathBuf]) -> Result<(), String> {
         let change = self.db.transaction().map_err(wrong)?;
         {
@@ -192,7 +193,8 @@ impl Catalog {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                      ON CONFLICT (path) DO UPDATE SET present = 1, bytes = ?2, modified = ?3, taken = ?4, width = ?5,
                         height = ?6, app = iif(?7 = '', app, ?7), title = iif(?8 = '', title, ?8), state = ?9,
-                        tries = 0, text = '', objects = '', description = '', reading = NULL",
+                        tries = 0, text = '', objects = '', description = '', reading = NULL
+                     WHERE modified <> ?3 OR bytes <> ?2 OR present = 0 OR ?9 = 1",
                 )
                 .map_err(wrong)?;
             for one in new {

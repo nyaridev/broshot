@@ -210,7 +210,6 @@ pub fn change(
 /// Looks at the folders again.
 pub fn look(s: &mut App) {
     s.library.look = true;
-    s.library.wanted = true;
 }
 
 /// The catalog changed.
@@ -227,22 +226,18 @@ pub fn was_read(s: &mut App, id: i64) {
 
 /// Reads the library when it's due, and answers what's asked; says whether that changed.
 pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
-    if s.library.wanted && !s.library.working && s.jobs.window().is_some() {
-        let library = &mut s.library;
-        if library.look && library.looked.is_some_and(|at| now - at < LOOKS) && !library.urgent {
-            // It was looked at a moment ago.
-            library.look = false;
-            library.wanted = false;
+    let library = &mut s.library;
+    // It was looked at a moment ago.
+    library.look &= library.urgent || library.looked.is_none_or(|at| now - at >= LOOKS);
+    if (library.wanted || library.look) && !library.working && s.jobs.window().is_some() {
+        let due = library.done + EVERY;
+        if library.loaded && !library.urgent && !library.look && now < due {
+            Wake::Library.after(tx, due - now);
         } else {
-            let due = library.done + EVERY;
-            if library.loaded && !library.urgent && !library.look && now < due {
-                Wake::Library.after(tx, due - now);
-            } else {
-                if library.look {
-                    library.looked = Some(now);
-                }
-                read(s);
+            if library.look {
+                library.looked = Some(now);
             }
+            read(s);
         }
     }
     let found = s.library.find();

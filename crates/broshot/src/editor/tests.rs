@@ -86,6 +86,33 @@ fn a_text_is_typed_where_the_picture_was_pressed() {
 }
 
 #[test]
+fn a_crop_is_one_step_however_far_it_was_dragged() {
+    let mut s = fake::editing(Tool::Crop, None);
+    let editor = s.editor.as_mut().unwrap();
+    let before = editor.history.now.clone();
+    let area = |x| Area { x, y: 10, width: 400, height: 300 };
+    (10..60).for_each(|x| editor.crop_to(area(x)));
+    assert_eq!(editor.history.now.crop, Some(area(59)));
+    editor.undo();
+    assert_eq!(editor.history.now, before);
+    editor.redo();
+    assert_eq!(editor.history.now.crop, Some(area(59)));
+}
+
+#[test]
+fn a_picture_on_its_way_to_the_disk_stays_as_it_is() {
+    let mut s = fake::editing(Tool::Box, None);
+    let before = s.editor.as_ref().unwrap().history.now.clone();
+    s.editor.as_mut().unwrap().saving = true;
+    with(&mut s, State::undo);
+    leave(&mut s);
+    let next = Shot { picture: Arc::new(fake::screenshot(1)), about: names::Shot::default() };
+    assert!(!open(&mut s, next, None), "the next one doesn't take its place");
+    let editor = s.editor.as_ref().unwrap();
+    assert!(editor.history.now == before && !editor.leaving);
+}
+
+#[test]
 fn leaving_asks_only_when_something_would_be_lost() {
     let mut rt = window(fake::editing(Tool::Arrow, None));
     rt.click_by_role("button", "Close the editor");

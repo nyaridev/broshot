@@ -83,7 +83,10 @@ pub struct State {
     held: Option<Mark>,
     typing: Option<Typing>,
     crop: CropBoxState,
-    saving: bool,
+    /// The last step was a crop, which the next one only corrects.
+    cropping: bool,
+    /// It's on its way to the disk, and can't be changed until that's done.
+    pub saving: bool,
     /// Why it can't be opened.
     error: Option<String>,
     /// Whether to leave without saving is being asked.
@@ -112,6 +115,7 @@ impl State {
             held: None,
             typing: None,
             crop: CropBoxState::default(),
+            cropping: false,
             saving: false,
             error: None,
             leaving: false,
@@ -176,7 +180,7 @@ impl State {
 
     fn pick(&mut self, tool: Tool) {
         self.end_typing();
-        (self.tool, self.picked) = (tool, None);
+        (self.tool, self.picked, self.cropping) = (tool, None, false);
     }
 
     /// Takes the picked mark away.
@@ -187,19 +191,21 @@ impl State {
     }
 
     fn undo(&mut self) {
-        self.picked = None;
+        (self.picked, self.cropping) = (None, false);
         if self.typing.take().is_none() {
             self.history.undo();
         }
     }
 
     fn redo(&mut self) {
-        (self.picked, self.typing) = (None, None);
+        (self.picked, self.typing, self.cropping) = (None, None, false);
         self.history.redo();
     }
 
+    /// Something was drawn that's in no file, nor on its way to one.
     pub fn unsaved(&self) -> bool {
-        self.history.now != self.saved || self.typing.as_ref().is_some_and(|typing| !typing.words.text.is_empty())
+        let typed = self.typing.as_ref().is_some_and(|typing| !typing.words.text.is_empty());
+        !self.saving && (self.history.now != self.saved || typed)
     }
 
     /// The pointer on the picture, in the original's pixels: `d` is a drag over all of it.
@@ -255,14 +261,26 @@ impl State {
     fn crop_to(&mut self, area: Area) {
         let whole = self.original().area();
         let crop = area.within(whole).filter(|area| *area != whole);
-        self.history.change(|now| now.crop = crop);
+        // The box says each point it's dragged over, which is one step to undo.
+        if self.cropping {
+            self.history.now.crop = crop;
+        } else {
+            self.cropping = self.history.now.crop != crop;
+            self.history.change(|now| now.crop = crop);
+        }
     }
 }
 
+/// Does something with the editor, unless its picture is being saved.
 fn with(s: &mut App, act: impl FnOnce(&mut State)) {
-    if let Some(editor) = &mut s.editor {
+    if let Some(editor) = s.editor.as_mut().filter(|editor| !editor.saving) {
         act(editor);
     }
+}
+
+/// Whether another picture may take the editor's place.
+fn is_free(s: &App) -> bool {
+    s.editor.as_ref().is_none_or(|editor| !editor.unsaved() && !editor.saving)
 }
 
 /// What's known of a file that's opened by its path.
@@ -295,7 +313,9 @@ fn save(s: &mut App, replace: bool, tx: &mut Tx) {
         return shots::save_edited(s, Shot { picture, about }, tx);
     };
     editor.saving = true;
+    let way = shots::OnTheWay::new();
     let work = move |dir: PathBuf| {
+        let _way = way;
         let picture = marks.finish(&shot.picture, fonts());
         let path = save::save_edited(&picture, &original, quality, replace)?;
         let about = names::Shot { width: picture.width, height: picture.height, ..shot.about };
@@ -315,7 +335,9 @@ fn save(s: &mut App, replace: bool, tx: &mut Tx) {
             viewer::open_file(s, path);
         }
         Err(why) => {
-            with(s, |editor| (editor.saving, editor.saved) = (false, Marks::default()));
+            if let Some(editor) = &mut s.editor {
+                (editor.saving, editor.saved) = (false, Marks::default());
+            }
             s.fail("The picture wasn't saved", why, tx);
         }
     });
@@ -335,27 +357,26 @@ fn copy(s: &mut App) {
 
 /// Leaves the editor, after asking when something would be lost.
 fn leave(s: &mut App) {
-    if let Some(editor) = &mut s.editor {
-        if editor.unsaved() {
-            editor.leaving = true;
-        } else {
-            s.editor = None;
-        }
+    if is_free(s) {
+        s.editor = None;
     }
+    with(s, |editor| editor.leaving = true);
 }
 
 // ── Public API ────────────────────────────
-/// Opens a screenshot that was just taken; its `path` when it's saved already.
-pub fn open(s: &mut App, shot: Shot, path: Option<PathBuf>) {
-    // One that's being edited isn't thrown away for the next.
-    if s.editor.as_ref().is_none_or(|editor| !editor.unsaved()) {
+/// Opens a screenshot that was just taken; its `path` when it's saved already. Says whether it did: one that's being
+/// edited isn't thrown away for the next.
+pub fn open(s: &mut App, shot: Shot, path: Option<PathBuf>) -> bool {
+    let free = is_free(s);
+    if free {
         s.editor = Some(State::new(Some(shot), path));
     }
+    free
 }
 
 /// Opens a screenshot by its file.
 pub fn open_file(s: &mut App, path: PathBuf) {
-    if s.editor.as_ref().is_some_and(State::unsaved) {
+    if !is_free(s) {
         return;
     }
     s.editor = Some(State::new(None, Some(path.clone())));
@@ -377,7 +398,7 @@ pub fn open_file(s: &mut App, path: PathBuf) {
 /// A key while the editor is open. Those of a text being typed stay its own, but for Escape and Ctrl+S.
 pub fn key(s: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(editor) = &mut s.editor else { return false };
-    if editor.leaving {
+    if editor.leaving || editor.saving {
         return false;
     }
     let typing = editor.typing.is_some();

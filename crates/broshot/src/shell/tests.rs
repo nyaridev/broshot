@@ -1,7 +1,7 @@
 //! The window's own behavior, run without a window.
 
 use broshot_core::settings::Theme;
-use iro_ui::rune::{Runtime, TitlebarAction};
+use iro_ui::rune::{Key, KeyEvent, Runtime, TitlebarAction};
 
 use super::*;
 use crate::fake::{self, window};
@@ -86,6 +86,22 @@ fn a_change_in_settings_shows_at_once_and_is_saved_once_it_settled() {
     assert!(crate::preferences::unsaved(&rt.state).is_some(), "more may change yet");
     rt.frame(1.0);
     assert!(crate::preferences::unsaved(&rt.state).is_none());
+}
+
+#[test]
+fn what_is_typed_for_a_preset_is_taken_over() {
+    let mut rt = window(App { view: View::Presets, ..fake::app() });
+    rt.poll = Some(crate::app::poll);
+    rt.click_by_role("button", "Invoices");
+    rt.frame(0.1);
+    rt.frame(0.1);
+    rt.update(|_, tx| tx.focus("preset-name", true));
+    rt.frame(0.1);
+    rt.key(KeyEvent::from(Key::End));
+    rt.key(KeyEvent::from(Key::Text(" 2".into())));
+    rt.frame(0.1);
+    assert_eq!(rt.state.settings.presets[1].name, "Invoices 2");
+    assert_eq!(rt.state.settings.presets[0].name, "Screenshots");
 }
 
 #[test]

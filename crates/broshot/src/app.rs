@@ -305,6 +305,7 @@ pub fn closed(s: &mut App, tx: &mut Tx) {
 /// The app ends: waits for screenshots on their way to the disk, and saves a change made in the last moment. There's no
 /// time left for a job, so it's done here.
 pub fn quitting(s: &mut App, _: &mut Tx) {
+    shots::decide(s);
     shots::wait_for_saves();
     if let (Some(settings), Some(live)) = (preferences::unsaved(s), &s.jobs.0)
         && let Err(error) = settings::save(&live.dir, settings)
@@ -341,6 +342,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let found = library::poll(s, now, tx);
     editor::poll(s, now, tx);
     let drawn = pictures::poll(s, now, tx);
+    let opened = presets::poll(s);
     preferences::poll(s, now, tx);
     s.captures.follow(hotkeys::config(&s.settings));
     s.reader.follow(&s.settings);
@@ -348,7 +350,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let left = leaving::poll(s, tx);
     let snapped = std::mem::replace(&mut s.snapped, s.own_frame && edge::snapped()) != s.snapped;
     let toasts = s.toasts.poll(now, tx);
-    curtain::poll(s, now, tx) | acted | found | drawn | left | snapped | toasts
+    curtain::poll(s, now, tx) | acted | found | drawn | opened | left | snapped | toasts
 }
 
 /// The font words are drawn with in a picture; it takes a moment to read, so once.

@@ -9,7 +9,7 @@ use iro_ui::style::Look;
 use super::confirm::Confirm;
 use super::curtain;
 use crate::app::{self, App};
-use crate::format;
+use crate::{format, shots};
 
 // ── State ─────────────────────────────────
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,23 +28,27 @@ fn stake(s: &App) -> Option<String> {
     if lost > 0 {
         return Some(format!("{} couldn't be saved and would be lost.", format::count(lost, "screenshot")));
     }
-    s.editor
-        .as_ref()
-        .is_some_and(|editor| editor.unsaved())
-        .then(|| "What you drew in the editor would be lost.".into())
+    let drawn = s.editor.as_ref().is_some_and(|editor| editor.unsaved());
+    drawn.then(|| "What you drew in the editor would be lost.".into())
+}
+
+/// Something is on its way to the disk.
+fn busy(s: &App) -> bool {
+    s.shots.busy() || s.editor.as_ref().is_some_and(|editor| editor.saving)
 }
 
 // ── Public API ────────────────────────────
 /// Whether ending the app now would lose something.
 pub fn unsaved(s: &App) -> bool {
-    s.shots.busy() || stake(s).is_some()
+    busy(s) || stake(s).is_some()
 }
 
 /// Whether the end has to wait: for an answer, or for a screenshot on its way to the disk.
 pub fn holds(s: &mut App) -> bool {
+    shots::decide(s);
     if stake(s).is_some() {
         s.leaving = State::Asking;
-    } else if s.shots.busy() {
+    } else if busy(s) {
         s.leaving = State::Waiting;
     }
     s.leaving != State::Staying
@@ -71,7 +75,7 @@ fn anyway(s: &mut App, tx: &mut Tx) {
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     match s.leaving {
         State::Asking if stake(s).is_none() => s.leaving = State::Staying,
-        State::Waiting if !s.shots.busy() => {
+        State::Waiting if !busy(s) => {
             s.leaving = State::Staying;
             quit(s, tx);
         }
@@ -111,6 +115,16 @@ mod tests {
         rt.frame(1.1);
         rt.click_by_role("button", "Quit");
         assert_eq!((rt.state.leaving, rt.state.shots.lost.len()), (State::Staying, 0));
+    }
+
+    #[test]
+    fn quitting_waits_for_an_edited_picture_on_its_way_to_the_disk() {
+        let mut s = fake::editing(crate::editor::Tool::Arrow, None);
+        s.editor.as_mut().unwrap().saving = true;
+        let mut rt = fake::window(s);
+        rt.update(quit);
+        assert_eq!(rt.state.leaving, State::Waiting, "it isn't asked about, as nothing is lost");
+        assert!(unsaved(&rt.state), "an update waits too");
     }
 
     #[test]

@@ -108,6 +108,7 @@ fn reason(error: &io::Error, folder: &Path) -> String {
     match error.kind() {
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "The disk is full.".into(),
         ErrorKind::PermissionDenied => format!("Broshot may not write to {}.", folder.display()),
+        ErrorKind::NotFound if folder.as_os_str().is_empty() => "The preset has no folder yet.".into(),
         ErrorKind::NotFound => format!("{} isn't there.", folder.display()),
         _ => format!("{} can't be written to: {error}.", folder.display()),
     }

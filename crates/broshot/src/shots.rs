@@ -26,6 +26,8 @@ use crate::{config, editor, hotkeys, library};
 // ── Constants ─────────────────────────────
 /// How long the window takes to be gone from the screen, in seconds: its effect, then Windows'.
 const GONE: f64 = 0.6;
+/// Nothing but what's added to it.
+const NOTHING: After = After { save: false, copy: false, copy_text: false, edit: false, choose: false };
 /// How long the app's end waits for screenshots on their way to the disk.
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -66,10 +68,10 @@ struct Kept {
 }
 
 /// Counts a screenshot as on its way for as long as it's there, also when saving it crashes.
-struct OnTheWay;
+pub struct OnTheWay;
 
 impl OnTheWay {
-    fn new() -> OnTheWay {
+    pub fn new() -> OnTheWay {
         ON_THE_WAY.fetch_add(1, Ordering::SeqCst);
         OnTheWay
     }
@@ -117,14 +119,20 @@ fn keep(s: &mut App, shot: Shot, preset: Option<Preset>, after: After) {
 
 /// Says what came of a screenshot, and goes on with it.
 fn settle(s: &mut App, shot: Shot, kept: Kept, after: After, tx: &mut Tx) {
+    // It was only to be copied or saved, and that failed: it's nowhere else.
+    let failed = match (&kept.saved, &kept.copied) {
+        (Some(Err(why)), _) => Some(why.clone()),
+        (None, Some(Err(why))) if !after.edit => Some(why.clone()),
+        _ => None,
+    };
+    if let Some(why) = failed {
+        s.shots.lost.push(shot);
+        s.shots.why = why;
+        s.shots.away = false;
+        // Nobody may miss this one.
+        return app::open(s);
+    }
     let path = match kept.saved {
-        Some(Err(why)) => {
-            s.shots.lost.push(shot);
-            s.shots.why = why;
-            s.shots.away = false;
-            // Nobody may miss this one.
-            return app::open(s);
-        }
         Some(Ok(saved)) => {
             library::changed(s);
             s.reader.look();
@@ -138,20 +146,28 @@ fn settle(s: &mut App, shot: Shot, kept: Kept, after: After, tx: &mut Tx) {
             card::show(s, says.of(&shot.picture, Some(saved.path.clone())));
             Some(saved.path)
         }
-        None => {
-            card::show(s, Says::new("Copied", String::new()).of(&shot.picture, None));
+        Some(Err(_)) | None => {
+            if after.copy || after.copy_text {
+                let says = if after.copy { "Copied" } else { "Reading the text" };
+                card::show(s, Says::new(says, String::new()).of(&shot.picture, None));
+            }
             None
         }
     };
     if let Some(Err(why)) = kept.copied {
         card::show(s, Says::warning("The screenshot wasn't copied", why).of(&shot.picture, path.clone()));
     }
-    if after.copy_text && s.settings.mirage.on {
+    if after.copy_text {
         s.reader.read_now(shot.clone(), path.clone(), after.copy);
     }
     if after.edit {
         s.shots.away = false;
-        editor::open(s, shot, path);
+        let only_there = path.is_none();
+        if !editor::open(s, shot.clone(), path) && only_there {
+            // The editor holds another one with marks that aren't saved, so this one goes to a file instead.
+            let preset = s.settings.picked().clone();
+            keep(s, shot, Some(preset), After { save: true, ..NOTHING });
+        }
         app::open(s);
     }
     come_back(s);
@@ -164,8 +180,9 @@ fn taken(s: &mut App, taken: Taken, tx: &mut Tx) {
     }
     let shot = Shot { picture: Arc::new(taken.picture), about: taken.shot };
     let mut after = s.settings.capture.after;
+    after.copy_text &= s.settings.mirage.on;
     // With everything off it would be gone.
-    after.copy |= !after.save && !after.edit;
+    after.copy |= !after.save && !after.edit && !after.copy_text;
     if after.save && after.choose && s.settings.presets.len() > 1 {
         s.shots.choosing.push(shot);
         return chooser::show(s);
@@ -228,14 +245,18 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) {
     s.captures.take(kind);
 }
 
-/// Mirage read a screenshot whose text was to be copied.
-pub fn was_read(s: &mut App, shot: Shot, reading: Result<Reading, String>, with_picture: bool) {
-    let text = match reading {
-        Err(why) => return card::show(s, Says::warning("The text wasn't read", why).of(&shot.picture, None)),
-        Ok(reading) => reading.text(),
+/// Mirage read a screenshot whose text was to be copied. One that's nowhere else is copied itself when it has none.
+pub fn was_read(s: &mut App, shot: Shot, reading: Result<Reading, String>, with_picture: bool, nowhere_else: bool) {
+    let (text, says) = match reading {
+        Err(why) => (String::new(), Says::warning("The text wasn't read", why)),
+        Ok(reading) => (reading.text(), Says::new("No text found", String::new())),
     };
     if text.is_empty() {
-        return card::show(s, Says::new("No text found", String::new()).of(&shot.picture, None));
+        card::show(s, says.of(&shot.picture, None));
+        if nowhere_else {
+            keep(s, shot, None, After { copy: true, ..NOTHING });
+        }
+        return;
     }
     let first = text.lines().next().unwrap_or_default().to_string();
     let picture = shot.picture.clone();
@@ -252,7 +273,7 @@ pub fn was_read(s: &mut App, shot: Shot, reading: Result<Reading, String>, with_
 
 /// Saves an edited screenshot that has no file yet, as the settings say for a new one.
 pub fn save_edited(s: &mut App, shot: Shot, tx: &mut Tx) {
-    let after = After { save: true, copy_text: false, edit: false, choose: false, ..s.settings.capture.after };
+    let after = After { save: true, copy: s.settings.capture.after.copy, ..NOTHING };
     let preset = s.settings.picked().clone();
     keep(s, shot, Some(preset), after);
     tx.live_only();
@@ -264,16 +285,22 @@ pub fn save_lost(s: &mut App, folder: Option<PathBuf>) {
     if let Some(folder) = folder {
         preset.folder = folder;
     }
-    let after = After { copy: false, copy_text: false, edit: false, ..s.settings.capture.after };
     for shot in std::mem::take(&mut s.shots.lost) {
-        keep(s, shot, Some(preset.clone()), after);
+        keep(s, shot, Some(preset.clone()), After { save: true, ..NOTHING });
+    }
+}
+
+/// The app is about to end: the usual preset saves what still waits for one to be picked.
+pub fn decide(s: &mut App) {
+    if !s.shots.choosing.is_empty() {
+        chosen(s, chooser::Picked::Usual);
     }
 }
 
 impl State {
-    /// Screenshots are on their way to the disk.
+    /// Screenshots are on their way to the disk, or wait for a preset.
     pub fn busy(&self) -> bool {
-        self.saving > 0
+        self.saving > 0 || !self.choosing.is_empty()
     }
 }
 
@@ -282,5 +309,44 @@ pub fn wait_for_saves() {
     let start = Instant::now();
     while ON_THE_WAY.load(Ordering::SeqCst) > 0 && start.elapsed() < PATIENCE {
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::Tool;
+    use crate::fake;
+
+    fn shot() -> Shot {
+        Shot { picture: Arc::new(fake::screenshot(1)), about: names::Shot::default() }
+    }
+
+    #[test]
+    fn a_screenshot_that_waits_for_a_preset_is_saved_when_the_app_ends() {
+        let mut s = fake::app();
+        s.shots.choosing.push(shot());
+        assert!(crate::shell::leaving::unsaved(&s), "an update waits for it");
+        assert!(crate::shell::leaving::holds(&mut s), "so does the end");
+        assert_eq!((s.shots.choosing.len(), s.shots.saving), (0, 1), "the usual preset has it");
+    }
+
+    #[test]
+    fn a_picture_that_is_nowhere_else_is_kept() {
+        let (refused, only_edit) =
+            (|| Some(Err("Another program is using the clipboard.".to_string())), After { edit: true, ..NOTHING });
+        let mut rt = fake::window(fake::app());
+        rt.update(|s, tx| {
+            settle(s, shot(), Kept { saved: None, copied: refused() }, After { copy: true, ..NOTHING }, tx)
+        });
+        assert_eq!(rt.state.shots.lost.len(), 1, "a copy that failed is all there was");
+        // An editor with marks in it takes no other: that one goes to a file.
+        let mut rt = fake::window(fake::editing(Tool::Arrow, None));
+        rt.update(|s, tx| settle(s, shot(), Kept { saved: None, copied: None }, only_edit, tx));
+        assert_eq!(rt.state.shots.saving, 1);
+        // A text was asked for and there's none: the picture is copied.
+        let mut rt = fake::window(fake::app());
+        rt.update(|s, _| was_read(s, shot(), Ok(Reading::default()), false, true));
+        assert_eq!(rt.state.shots.saving, 1);
     }
 }
