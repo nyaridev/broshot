@@ -207,7 +207,14 @@ pub fn tag_again(catalog: &mut Catalog, rules: &[Rule]) -> Result<(), String> {
 
 impl Library {
     pub fn load(catalog: &Catalog) -> Result<Library, String> {
-        let entries = catalog.entries()?;
+        Library::new(catalog.entries()?, |each| catalog.texts(each))
+    }
+
+    /// From `entries`, the newest first; `texts` hands each one's id with its text and its objects over.
+    pub fn new(
+        entries: Vec<Entry>,
+        texts: impl FnOnce(&mut dyn FnMut(i64, &str, &str)) -> Result<(), String>,
+    ) -> Result<Library, String> {
         let mut index = Index::default();
         let places: HashMap<i64, u32> = entries.iter().enumerate().map(|(at, entry)| (entry.id, at as u32)).collect();
         for (at, entry) in entries.iter().enumerate() {
@@ -216,7 +223,7 @@ impl Library {
             index.add(at as u32, &about);
             entry.tags.iter().for_each(|tag| index.add(at as u32, tag));
         }
-        catalog.texts(|id, text, objects| {
+        texts(&mut |id, text, objects| {
             if let Some(at) = places.get(&id) {
                 index.add(*at, text);
                 index.add(*at, objects);

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Two Corners</title>
+  <desc>Two corners of a frame around what's taken</desc>
+  <g fill="currentColor">
+    <path d="M160 28H272V116H160A44 44 0 0 0 116 160V272H28V160A132 132 0 0 1 160 28Z"/>
+    <path d="M352 484H240V396H352A44 44 0 0 0 396 352V240H484V352A132 132 0 0 1 352 484Z"/>
+    <circle cx="256" cy="256" r="92"/>
+  </g>
+</svg>

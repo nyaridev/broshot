@@ -1,0 +1,286 @@
+//! Shots: what happens to a screenshot once it's taken: a preset is asked for, it's saved, copied and opened in the editor,
+//! as the settings say. The picture is only let go of once it's in a file: one that can't be saved anywhere stays, and the
+//! window says so until it's saved.
+
+// ── Imports ───────────────────────────────
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use broshot_core::catalog::Catalog;
+use broshot_core::mirage::Reading;
+use broshot_core::save::Saved;
+use broshot_core::settings::{After, Preset};
+use broshot_core::{Picture, library as shelf, names, save};
+use iro_ui::rune::{OverlayHandle, Tx};
+
+use crate::app::{self, App};
+use crate::capture::{Event, Kind, Taken};
+use crate::clipboard;
+use crate::system::card::{self, Card, Says};
+use crate::system::chooser::{self, Chooser};
+use crate::wake::Wake;
+use crate::{config, editor, hotkeys, library};
+
+// ── Constants ─────────────────────────────
+/// How long the window takes to be gone from the screen, in seconds: its effect, then Windows'.
+const GONE: f64 = 0.6;
+/// How long the app's end waits for screenshots on their way to the disk.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+// ── State ─────────────────────────────────
+/// Screenshots on their way to the disk, for the app's end, which can't wait for a job's answer.
+static ON_THE_WAY: AtomicUsize = AtomicUsize::new(0);
+
+/// A screenshot with what's known of it.
+#[derive(Clone)]
+pub struct Shot {
+    pub picture: Arc<Picture>,
+    pub about: names::Shot,
+}
+
+#[derive(Default)]
+pub struct State {
+    /// How many are on their way to the disk.
+    saving: usize,
+    /// Those that wait for a preset to be picked.
+    choosing: Vec<Shot>,
+    /// Those that couldn't be saved anywhere, and why the last one couldn't.
+    pub lost: Vec<Shot>,
+    pub why: String,
+    /// A capture asked for in the window, and when that's out of the way.
+    due: Option<(Kind, f64)>,
+    /// The window went away for a capture and comes back after it.
+    away: bool,
+    /// The small windows over the screen; none on made-up data.
+    pub card: Option<OverlayHandle<Card>>,
+    pub chooser: Option<OverlayHandle<Chooser>>,
+}
+
+/// What came of a screenshot in the background.
+struct Kept {
+    /// None when it isn't to be saved.
+    saved: Option<Result<Saved, String>>,
+    copied: Option<Result<(), String>>,
+}
+
+/// Counts a screenshot as on its way for as long as it's there, also when saving it crashes.
+struct OnTheWay;
+
+impl OnTheWay {
+    fn new() -> OnTheWay {
+        ON_THE_WAY.fetch_add(1, Ordering::SeqCst);
+        OnTheWay
+    }
+}
+
+impl Drop for OnTheWay {
+    fn drop(&mut self) {
+        ON_THE_WAY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+// ── Private helpers ───────────────────────
+fn come_back(s: &mut App) {
+    if std::mem::take(&mut s.shots.away) {
+        app::open(s);
+    }
+}
+
+/// Saves a screenshot by `preset`, copies it, or both.
+fn keep(s: &mut App, shot: Shot, preset: Option<Preset>, after: After) {
+    s.shots.saving += 1;
+    let (own, way) = (shot.clone(), OnTheWay::new());
+    let (reads, rules) = (s.settings.mirage.on, s.settings.mirage.rules.clone());
+    let work = move |dir: PathBuf| {
+        let _way = way;
+        // First, as it's what the user may paste already.
+        let copied = after.copy.then(|| clipboard::copy(Some(&own.picture), None));
+        let saved = preset.map(|preset| save::save(&own.picture, &preset, &own.about, &config::safe(&dir)));
+        if let Some(Ok(saved)) = &saved {
+            let add = |mut catalog| shelf::add(&mut catalog, &saved.path, &own.about, reads, &rules);
+            // The screenshot is safe; a look at the folder finds it later.
+            if let Err(why) = Catalog::open(&dir).and_then(add) {
+                eprintln!("broshot: the library doesn't know {} yet: {why}", saved.path.display());
+            }
+        }
+        Ok(Kept { saved, copied })
+    };
+    s.jobs.run("save screenshot", work, move |s, kept, tx| {
+        s.shots.saving -= 1;
+        // A crash is a screenshot that wasn't saved, like any other.
+        let kept = kept.unwrap_or_else(|why| Kept { saved: Some(Err(why)), copied: None });
+        settle(s, shot, kept, after, tx);
+    });
+}
+
+/// Says what came of a screenshot, and goes on with it.
+fn settle(s: &mut App, shot: Shot, kept: Kept, after: After, tx: &mut Tx) {
+    let path = match kept.saved {
+        Some(Err(why)) => {
+            s.shots.lost.push(shot);
+            s.shots.why = why;
+            s.shots.away = false;
+            // Nobody may miss this one.
+            return app::open(s);
+        }
+        Some(Ok(saved)) => {
+            library::changed(s);
+            s.reader.look();
+            let file = saved.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let folder =
+                saved.path.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
+            let says = match saved.moved {
+                Some(why) => Says::warning("Saved in the safe folder", why),
+                None => Says::new(if after.copy { "Saved and copied" } else { "Saved" }, format!("{file} in {folder}")),
+            };
+            card::show(s, says.of(&shot.picture, Some(saved.path.clone())));
+            Some(saved.path)
+        }
+        None => {
+            card::show(s, Says::new("Copied", String::new()).of(&shot.picture, None));
+            None
+        }
+    };
+    if let Some(Err(why)) = kept.copied {
+        card::show(s, Says::warning("The screenshot wasn't copied", why).of(&shot.picture, path.clone()));
+    }
+    if after.copy_text && s.settings.mirage.on {
+        s.reader.read_now(shot.clone(), path.clone(), after.copy);
+    }
+    if after.edit {
+        s.shots.away = false;
+        editor::open(s, shot, path);
+        app::open(s);
+    }
+    come_back(s);
+    tx.live_only();
+}
+
+fn taken(s: &mut App, taken: Taken, tx: &mut Tx) {
+    if taken.selected.is_some() {
+        s.settings.capture.last = taken.selected;
+    }
+    let shot = Shot { picture: Arc::new(taken.picture), about: taken.shot };
+    let mut after = s.settings.capture.after;
+    // With everything off it would be gone.
+    after.copy |= !after.save && !after.edit;
+    if after.save && after.choose && s.settings.presets.len() > 1 {
+        s.shots.choosing.push(shot);
+        return chooser::show(s);
+    }
+    let preset = after.save.then(|| s.settings.picked().clone());
+    keep(s, shot, preset, after);
+    tx.live_only();
+}
+
+// ── Public API ────────────────────────────
+/// The capture thread has something to say.
+pub fn heard(s: &mut App, event: Event, tx: &mut Tx) {
+    match event {
+        Event::Taken(one) => taken(s, *one, tx),
+        Event::Cancelled => come_back(s),
+        Event::Failed(why) => {
+            card::show(s, Says::warning("No screenshot was taken", why));
+            come_back(s);
+        }
+        Event::Hotkeys(standing) => s.standing = Some(standing),
+        Event::Heard(keys) => hotkeys::heard(s, keys),
+    }
+}
+
+/// A preset was picked for the screenshots that wait for one. Without one the usual preset saves them: only `Drop` lets
+/// them go.
+pub fn chosen(s: &mut App, picked: chooser::Picked) {
+    let after = s.settings.capture.after;
+    for shot in std::mem::take(&mut s.shots.choosing) {
+        let preset = match picked {
+            chooser::Picked::Preset(id) => s.settings.presets.iter().find(|preset| preset.id == id).cloned(),
+            chooser::Picked::Usual => None,
+            chooser::Picked::Drop => continue,
+        };
+        let preset = preset.unwrap_or_else(|| s.settings.picked().clone());
+        keep(s, shot, Some(preset), after);
+    }
+    if picked == chooser::Picked::Drop {
+        come_back(s);
+    }
+}
+
+/// Takes a screenshot once the window is off the screen, which comes back after it.
+pub fn take_from_window(s: &mut App, kind: Kind, tx: &mut Tx) {
+    if s.jobs.window().is_none() || s.shots.due.is_some() {
+        return;
+    }
+    s.shots.due = Some((kind, tx.clock() + GONE));
+    s.shots.away = true;
+    tx.minimize();
+}
+
+/// Starts the capture that waited for the window.
+pub fn poll(s: &mut App, now: f64, tx: &mut Tx) {
+    let Some((kind, at)) = s.shots.due else { return };
+    if now < at {
+        return Wake::Capture.after(tx, at - now);
+    }
+    s.shots.due = None;
+    s.captures.take(kind);
+}
+
+/// Mirage read a screenshot whose text was to be copied.
+pub fn was_read(s: &mut App, shot: Shot, reading: Result<Reading, String>, with_picture: bool) {
+    let text = match reading {
+        Err(why) => return card::show(s, Says::warning("The text wasn't read", why).of(&shot.picture, None)),
+        Ok(reading) => reading.text(),
+    };
+    if text.is_empty() {
+        return card::show(s, Says::new("No text found", String::new()).of(&shot.picture, None));
+    }
+    let first = text.lines().next().unwrap_or_default().to_string();
+    let picture = shot.picture.clone();
+    // Together with the picture when that was copied too: each program takes the one it can use.
+    let work = move |_| clipboard::copy(with_picture.then_some(&*shot.picture), Some(&text));
+    s.jobs.run("copy text", work, move |s, copied, _| {
+        let says = match copied {
+            Ok(()) => Says::new("Text copied", first),
+            Err(why) => Says::warning("The text wasn't copied", why),
+        };
+        card::show(s, says.of(&picture, None));
+    });
+}
+
+/// Saves an edited screenshot that has no file yet, as the settings say for a new one.
+pub fn save_edited(s: &mut App, shot: Shot, tx: &mut Tx) {
+    let after = After { save: true, copy_text: false, edit: false, choose: false, ..s.settings.capture.after };
+    let preset = s.settings.picked().clone();
+    keep(s, shot, Some(preset), after);
+    tx.live_only();
+}
+
+/// Tries again to save what couldn't be, in `folder` when one was picked.
+pub fn save_lost(s: &mut App, folder: Option<PathBuf>) {
+    let mut preset = s.settings.picked().clone();
+    if let Some(folder) = folder {
+        preset.folder = folder;
+    }
+    let after = After { copy: false, copy_text: false, edit: false, ..s.settings.capture.after };
+    for shot in std::mem::take(&mut s.shots.lost) {
+        keep(s, shot, Some(preset.clone()), after);
+    }
+}
+
+impl State {
+    /// Screenshots are on their way to the disk.
+    pub fn busy(&self) -> bool {
+        self.saving > 0
+    }
+}
+
+/// Waits until every screenshot is on the disk, or for as long as Windows may wait for the app.
+pub fn wait_for_saves() {
+    let start = Instant::now();
+    while ON_THE_WAY.load(Ordering::SeqCst) > 0 && start.elapsed() < PATIENCE {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
