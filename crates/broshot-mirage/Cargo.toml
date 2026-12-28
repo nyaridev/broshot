@@ -1,0 +1,16 @@
+[package]
+name = "broshot-mirage"
+description = "Runs Mirage's engine for Broshot, apart from it, so a crash in there costs nothing but this program."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+broshot-core.workspace = true
+
+[target."cfg(windows)".dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader"] }
+
+[dev-dependencies]
+serde_json.workspace = true

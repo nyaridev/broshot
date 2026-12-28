@@ -1,0 +1,24 @@
+# Builds
+target/
+/release/
+__pycache__/
+
+# The Cactus engine and the Mirage model, which scripts/get-engine.py gets
+/engine/*.dll
+/engine/*.cact
+
+# Local settings and secrets
+.env
+.env.*
+!.env.example
+**/settings.local.json
+
+# Files the project no longer uses, kept until deleted by hand
+/_dump/
+
+# OS and editor noise
+Thumbs.db
+.DS_Store
+*.log
+.vscode/*
+!.vscode/extensions.json

@@ -1,0 +1,24 @@
+{
+  "name": "Broshot",
+  "kind": "app",
+  "stack": ["Rust", "Rune", "iro-ui", "Mirage"],
+  "owner": "local",
+  "status": "prototyping",
+  "description": "Takes screenshots, saves them your way, and finds them again by the text and objects in them.",
+  "tags": ["desktop", "rust", "ai"],
+  "tracks": [
+    {
+      "name": "First version",
+      "description": "A Windows app for taking, saving, marking up and finding screenshots.",
+      "milestones": [
+        { "name": "M1 Capture", "done": false, "description": "Area, window, screen and last area, on several monitors." },
+        { "name": "M2 Saving", "done": false, "description": "Presets with folders, name patterns, formats and quality." },
+        { "name": "M3 App shell", "done": false, "description": "Tray, hotkeys, settings and one running copy." },
+        { "name": "M4 Mirage", "done": false, "description": "Text, objects, descriptions and tags, all on this PC." },
+        { "name": "M5 Library", "done": false, "description": "Every screenshot, with search, tags and objects." },
+        { "name": "M6 Editor", "done": false, "description": "Crop, arrow, box, text and blur." },
+        { "name": "M7 Installer and updates", "done": false, "description": "The installer, signed updates and an improve pass." }
+      ]
+    }
+  ]
+}
