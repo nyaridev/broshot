@@ -192,8 +192,18 @@ impl Paint {
             }
         }
         plate(&mut self.shown, area, radius, [0; 4], ink.line, scale.round());
-        // The pixel under the pointer: a light line in a dark one, which shows on any color.
         let middle = SHOWN / 2 * large;
+        // A line across and one down through the pixel under the pointer, up to the frame on both sides.
+        let (wide, frame) = ((scale * 2.0).round() as i32, scale.round() as i32);
+        let start = middle + (large - wide) / 2;
+        let near = middle - large / 2..middle + large + large / 2;
+        for along in (frame..side - frame).filter(|along| !near.contains(along)) {
+            for across in start..start + wide {
+                blend(&mut self.shown, area.x + along, area.y + across, ink.accent, 0.8);
+                blend(&mut self.shown, area.x + across, area.y + along, ink.accent, 0.8);
+            }
+        }
+        // The pixel under the pointer: a light line in a dark one, which shows on any color.
         let one = Area { x: area.x + middle, y: area.y + middle, width: large as u32, height: large as u32 };
         outline(&mut self.shown, grown(one, 2), [0, 0, 0, 255], 0.7);
         outline(&mut self.shown, grown(one, 1), [255; 4], 1.0);
