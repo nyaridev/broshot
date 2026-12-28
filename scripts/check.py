@@ -27,15 +27,15 @@ def rust():
     steps = (
         ("format", "cargo", "fmt", "--all", "--check"),
         ("lint", *lint, "--workspace", "--all-targets", "--", "-D", "warnings"),
-        # What only the installer's build has.
-        ("installed build", *lint, "-p", "broshot", "--features", "installed", "--", "-D", "warnings"),
+        # As the installer gets it: without the made-up data, which can be all that uses something.
+        ("installed build", *lint, "--release", "-p", "broshot", "--features", "installed", "--", "-D", "warnings"),
         ("tests", "cargo", "test", "--workspace", "--quiet", *CARGO),
     )
     return "\n".join(filter(None, (run(name, *command) for name, *command in steps))) or None
 
 
 def sources():
-    """Files that are too long, and paths of the PC they were written on."""
+    """Files that are too long."""
     wrong = []
     for path in sorted(ROOT.glob("crates/**/*.rs")):
         lines = len(path.read_text(encoding="utf-8").splitlines())

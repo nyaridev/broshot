@@ -1,0 +1,54 @@
+# Release: on a version tag, builds the installer, signs its hash, and puts both in a draft GitHub release. Push a tag like
+# v1.0.0 to run it; publish the draft for the app's updater to see it. Needs the SIGNING_KEY secret: the text of the file
+# `node scripts/sign-release.mjs new-key` made, whose public half is in crates/broshot/src/release.rs.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.ref_name }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install
+      - run: .\build.bat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          if-no-files-found: error
+          path: release/Broshot-*-setup.exe
+
+  # Apart from the build, so the key never meets a dependency's code.
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v5
+        with:
+          path: release
+          merge-multiple: true
+      - name: The tag is Cargo.toml's version
+        run: grep -qx "version = \"${VERSION#v}\"" Cargo.toml
+      - run: node scripts/sign-release.mjs release
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      - run: gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --title "$GITHUB_REF_NAME" --notes ""
+        env:
+          GH_TOKEN: ${{ github.token }}
