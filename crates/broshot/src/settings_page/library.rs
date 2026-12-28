@@ -10,7 +10,7 @@ use iro_ui::{Button, IconButton, Property, PropertyList, Size, Variant, icons};
 use crate::app::App;
 use crate::parts::rows::{self, setting};
 use crate::theme::{px, words};
-use crate::{folders, format, library};
+use crate::{folders, format, library, motion};
 
 // ── Constants ─────────────────────────────
 /// Said here, as this is where someone looks who moves to another PC.
@@ -33,7 +33,8 @@ fn extra(look: &Look, at: usize, folder: &Path) -> El {
         }
     });
     let line = setting(at == 0, &format::path(folder), move |c| button.build(c));
-    line.description("Shown in the library too.").build(look)
+    let line = line.description("Shown in the library too.").build(look);
+    motion::line(look, format!("folder-{}", folder.display()), line)
 }
 
 // ── Public API ────────────────────────────
@@ -57,6 +58,6 @@ pub fn card(s: &App, look: &Look) -> El {
     let mut lines = vec![head.child(buttons)];
     lines.extend(s.settings.library.folders.iter().enumerate().map(|(at, folder)| extra(look, at, folder)));
     let kept = words(look, KEPT, "--iro-text-xs", "--iro-fg-3").wrap();
-    lines.push(row().w_full().px(space).pt(small).pb(space).child(kept));
+    lines.push(row().w_full().px(space).pt(small).pb(space).child(kept).key("kept"));
     rows::card(look, &icons::FOLDER, "Library", lines)
 }

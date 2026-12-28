@@ -68,9 +68,12 @@ fn picked(s: &mut App, folder: PathBuf) {
         try_in(&own).map_err(|error| format!("Can't save in {}: {error}", format::path(&own)))?;
         Ok(std::fs::read_dir(&own).is_ok_and(|mut inside| inside.next().is_some()))
     };
-    s.jobs.run("look at the folder", work, move |s, looked, _| match looked {
-        Ok(filled) => s.folders.asking = Some(Asked { folder, filled }),
-        Err(why) => s.folders.error = Some(why),
+    s.jobs.run("look at the folder", work, move |s, looked, tx| {
+        tx.animated();
+        match looked {
+            Ok(filled) => s.folders.asking = Some(Asked { folder, filled }),
+            Err(why) => s.folders.error = Some(why),
+        }
     });
 }
 
@@ -81,9 +84,12 @@ fn use_usual(s: &mut App, folder: PathBuf) {
         let made = std::fs::create_dir_all(&own).and_then(|()| try_in(&own));
         made.map_err(|error| format!("Can't save in {}: {error}", format::path(&own)))
     };
-    s.jobs.run("make the folder", make, move |s, made, _| match made {
-        Ok(()) => ready(s, folder),
-        Err(why) => s.folders.error = Some(why),
+    s.jobs.run("make the folder", make, move |s, made, tx| {
+        tx.animated();
+        match made {
+            Ok(()) => ready(s, folder),
+            Err(why) => s.folders.error = Some(why),
+        }
     });
 }
 

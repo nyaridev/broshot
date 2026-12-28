@@ -7,6 +7,7 @@ use iro_ui::style::Look;
 use iro_ui::{Button, IconButton, Size, TextField, icons};
 
 use crate::app::App;
+use crate::motion;
 use crate::parts::fields;
 use crate::parts::rows::{self, setting, switch};
 use crate::theme::{px, words};
@@ -41,9 +42,9 @@ fn rule(look: &Look, at: usize, rule: &Rule) -> El {
     };
     let button = IconButton::new(&icons::CLOSE, format!("Remove the rule for {}", rule.find));
     let button = button.key(format!("remove-rule-{at}")).on_press(remove);
-    setting(false, &format!("\"{}\"", rule.find), move |c| button.build(c))
-        .description(format!("Adds the tag {}", rule.tag))
-        .build(look)
+    let line = setting(false, &format!("\"{}\"", rule.find), move |c| button.build(c));
+    let line = line.description(format!("Adds the tag {}", rule.tag)).build(look);
+    motion::line(look, format!("rule-{}-{}", rule.find, rule.tag), line)
 }
 
 /// The two fields for a new rule.
@@ -61,7 +62,7 @@ fn new_rule(s: &App, look: &Look) -> El {
     let to = words(look, "adds", "--iro-text-sm", "--iro-fg-2");
     let line =
         row().w_full().gap(gap).items_center().px(px(look, "--iro-space-3")).pt(gap).pb(px(look, "--iro-space-3"));
-    line.child(find).child(to).child(tag).child(button.build(look))
+    line.child(find).child(to).child(tag).child(button.build(look)).key("new-rule")
 }
 
 // ── Public API ────────────────────────────

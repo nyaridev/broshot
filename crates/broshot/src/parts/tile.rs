@@ -9,7 +9,7 @@ use iro_ui::{Badge, MenuAction, MenuEntry, headless, icons, tooltip};
 use crate::app::App;
 use crate::parts::menu::{Menu, with_menu};
 use crate::theme::{color, px, words};
-use crate::{editor, folders, format, library, viewer};
+use crate::{editor, folders, format, library, motion, viewer};
 
 // ── Constants ─────────────────────────────
 const OPEN: &str = "Open";
@@ -56,16 +56,19 @@ pub fn build(s: &App, look: &Look, entry: &Entry, open: fn(&mut App, i64)) -> El
     let space = |n: u8| px(look, &format!("--iro-space-{n}"));
     let (id, name) = (entry.id, name(entry));
     let radius = px(look, "--iro-radius-lg");
-    let picture = el().w_full().radius(radius).focus_ring(2.0, 2.0, color(look, "--iro-focus"));
+    let picture = el().w_full().radius(radius).hover_group().focus_ring(2.0, 2.0, color(look, "--iro-focus"));
     // Over the picture, or a white one would have no end on a white page.
     let edge = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius).inert();
     let edge = edge.border(1.0, color(look, "--iro-line")).key("edge");
+    let over = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius).inert();
+    let (fast, calm) = (motion::curve(look, "--iro-dur-fast"), motion::curve(look, "--iro-dur"));
+    let over = over.border(1.0, color(look, "--iro-fg-4")).group_opacity(0.0, 1.0).group_motion(fast, calm);
     // Broshot tries again by itself once; after that it's the user's to ask.
     let failed = (entry.state == State::Failed).then(|| {
         let badge = Badge::new("Not read").icon(&icons::ALERT_TRIANGLE).build(look);
         el().pin(Some(space(2)), None, None, Some(space(2))).child(badge).inert()
     });
-    let picture = picture.child(s.pictures.small(entry, look).w_full()).child(edge).children(failed);
+    let picture = picture.child(s.pictures.small(entry, look).w_full()).child(edge).child(over).children(failed);
     let press = headless::Button::new(picture.key(format!("open-{id}"))).label(format!("Open {name}"));
     let press = press.on_press(move |s: &mut App, _: &mut Tx| open(s, id)).build();
     let label = words(look, name, "--iro-text-sm", "--iro-fg").truncate();

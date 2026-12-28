@@ -22,6 +22,8 @@ pub use view::{question, view};
 // ── Constants ─────────────────────────────
 /// The library is read again at most this often while Mirage goes through many screenshots, in seconds.
 const EVERY: f64 = 2.0;
+/// How long a tile that's new in its place may take to fade in, in seconds.
+const FADES: f64 = 0.5;
 /// The folders are looked at again at most this often when the window comes to the front, in seconds.
 const LOOKS: f64 = 5.0;
 
@@ -52,6 +54,11 @@ pub struct State {
     asked: Option<Query>,
     found: Vec<u32>,
     exact: usize,
+    /// The screenshots found, by their ids, and what the last answer had in those places. A tile that wasn't there before
+    /// fades in, until `faded`.
+    ids: Vec<i64>,
+    before: Option<Vec<i64>>,
+    faded: Option<f64>,
     /// It's being read; it's to be read again, and the folders with it; when that was done last.
     working: bool,
     wanted: bool,
@@ -115,7 +122,18 @@ impl State {
         }
         (self.found, self.exact) = self.shelf.find(&query);
         self.asked = Some(query);
+        let ids: Vec<i64> = self.found().map(|entry| entry.id).collect();
+        if ids != self.ids {
+            let before = std::mem::replace(&mut self.ids, ids);
+            // The first answer isn't a change: nothing was shown before it.
+            (self.before, self.faded) = ((!before.is_empty()).then_some(before), None);
+        }
         true
+    }
+
+    /// Whether the last change put another screenshot in this place.
+    fn new_in(&self, place: usize) -> bool {
+        self.before.as_ref().is_some_and(|before| before.get(place) != self.ids.get(place))
     }
 
     fn put(&mut self, shelf: Library) {
@@ -182,6 +200,8 @@ fn read(s: &mut App) {
             Ok((shelf, left)) => {
                 s.library.left = left;
                 if let Some(shelf) = shelf {
+                    // A new screenshot steps in; without this Rune shows what no click caused at once.
+                    tx.animated();
                     s.library.put(shelf);
                     viewer::refresh(s);
                 }
@@ -241,6 +261,10 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
     }
     let found = s.library.find();
+    // Rows that are scrolled to later were there all along.
+    if s.library.before.is_some() && now >= *s.library.faded.get_or_insert(now + FADES) {
+        (s.library.before, s.library.faded) = (None, None);
+    }
     if found && s.view == View::Library {
         page::to_top(View::Library, tx);
     }

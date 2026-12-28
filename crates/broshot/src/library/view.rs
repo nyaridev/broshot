@@ -4,6 +4,7 @@
 // ── Imports ───────────────────────────────
 use std::rc::Rc;
 
+use broshot_core::catalog::Entry;
 use iro_ui::rune::{El, GrowthSpec, TextEdit, Tx, col, el, row};
 use iro_ui::style::Look;
 use iro_ui::{Button, EmptyState, SelectOption, Size, Spinner, TextField, Variant, icons};
@@ -14,7 +15,7 @@ use crate::parts::room::tiles;
 use crate::parts::{fields, tile};
 use crate::shell::{Confirm, center, page};
 use crate::theme::{px, title, words};
-use crate::{format, viewer};
+use crate::{format, motion, viewer};
 
 // ── Constants ─────────────────────────────
 const TILE: f32 = 220.0;
@@ -95,7 +96,8 @@ fn standing(s: &App, look: &Look) -> El {
     let (waiting, unread) = library.left;
     let note = |text: String| words(look, text, "--iro-text-sm", "--iro-fg-3");
     let mut line = row().w_full().h(px(look, "--iro-space-6")).gap(px(look, "--iro-space-3")).items_center();
-    line = line.child(note(format::count(library.found.len(), "screenshot")));
+    let count = note(format::count(library.found.len(), "screenshot"));
+    line = line.child(count);
     if s.settings.mirage.on && waiting > 0 {
         let reading = row().gap(px(look, "--iro-space-2")).items_center().child(Spinner::new().build(look));
         line = line.child(reading.child(note(format!("Mirage reads {}", format::count(waiting, "screenshot")))));
@@ -140,7 +142,12 @@ fn grid(s: &App, look: &Rc<Look>, gap: f32) -> El {
         move |s: &App, i| match lines.get(i) {
             Some(Line::Tiles(from, many)) => {
                 let shown = s.library.found().skip(*from).take(*many);
-                let mut cells: Vec<El> = shown.map(|entry| tile::build(s, &look, entry, viewer::open)).collect();
+                let tile = |(place, entry): (usize, &Entry)| {
+                    let tile = tile::build(s, &look, entry, viewer::open);
+                    let tile = if s.library.new_in(place) { motion::arrive(&look, tile) } else { tile };
+                    el().min_w(0.0).child(tile.w_full()).key(format!("place-{place}-{}", entry.id))
+                };
+                let mut cells: Vec<El> = (*from..).zip(shown).map(tile).collect();
                 cells.resize_with(columns, el);
                 tiles(columns, (gap, gap), cells).pb(gap)
             }

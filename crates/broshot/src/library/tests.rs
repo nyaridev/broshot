@@ -16,6 +16,26 @@ fn a_filter_and_a_search_narrow_it_together() {
 }
 
 #[test]
+fn only_a_tile_that_is_new_in_its_place_fades_in() {
+    let mut rt = window(fake::library());
+    rt.poll = Some(crate::app::poll);
+    assert!(!rt.state.library.new_in(0), "the first answer is just there");
+    rt.update(|s, _| s.library.oldest_first = true);
+    rt.frame(0.05);
+    let library = &rt.state.library;
+    assert!((0..library.found.len()).all(|place| library.new_in(place)), "all of them moved");
+    // Rows scrolled to later don't fade in.
+    (0..12).for_each(|_| _ = rt.frame(0.1));
+    rt.update(|_, _| {});
+    rt.frame(0.1);
+    assert!(!rt.state.library.new_in(0));
+    // What stays where it was doesn't blink.
+    rt.update(|s, _| s.library.search = TextEdit::new("explorer"));
+    rt.frame(0.05);
+    assert_eq!((rt.state.library.found.len(), rt.state.library.new_in(0)), (1, false));
+}
+
+#[test]
 fn a_filter_by_what_is_gone_lets_go() {
     let mut s = fake::library();
     s.library.tag = Some("holiday".into());

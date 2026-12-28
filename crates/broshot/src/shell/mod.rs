@@ -123,7 +123,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .child(motion::fold(&look, "update-fold", update(s, &look)))
             .child(motion::page(&look, key, page))
     } else {
-        window.child(folders::first_run(s, &look))
+        window.child(motion::page(&look, "first-run", folders::first_run(s, &look)))
     };
 
     presets::dialog(s, &look, &mut layer);
@@ -138,7 +138,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     s.follows_size.set(open);
     let room = s.room.clone();
-    let window = window.key("window").on_layout_any(move |[_, _, width, height], tx| {
+    let window = motion::window(&look, window).key("window").on_layout_any(move |[_, _, width, height], tx| {
         iro_ui::set_viewport(width, height);
         if !room.resize(width, height) {
             tx.live_only();
