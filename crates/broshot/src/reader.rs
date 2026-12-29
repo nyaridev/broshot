@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use broshot_core::catalog::Catalog;
@@ -20,7 +20,7 @@ use iro_ui::rune::AppHandle;
 use crate::app::{App, to_its_end};
 use crate::capture::pace;
 use crate::shots::{self, Shot};
-use crate::{config, library};
+use crate::{config, library, viewer};
 
 // ── Constants ─────────────────────────────
 /// How long the engine stays ready after its last screenshot. It takes 105 MB, and 20 ms to come back.
@@ -50,14 +50,27 @@ struct Now {
     with_picture: bool,
 }
 
+/// A screenshot by its id, and what's known of it.
+type Known = (i64, Arc<Reading>);
+
+/// What the window and the thread both know.
+#[derive(Clone, Default)]
+struct Between {
+    /// Something was asked that doesn't wait, so the thread looks up between two pieces of a picture.
+    asked: Arc<AtomicBool>,
+    /// The screenshot that's open, which is read before the others that wait.
+    open: Arc<Mutex<Option<i64>>>,
+    /// The one that's being read, and what's known of it so far.
+    so_far: Arc<Mutex<Option<Known>>>,
+}
+
 /// The way to the reading thread. A window on made-up data has none.
 #[derive(Default)]
 pub struct Reader(Option<Live>);
 
 struct Live {
     asks: Mutex<Sender<Ask>>,
-    /// Something was asked, so the thread looks up between two pieces of a picture.
-    asked: Arc<AtomicBool>,
+    between: Between,
     rules: Rules,
 }
 
@@ -65,11 +78,15 @@ struct Work {
     window: AppHandle<App>,
     dir: PathBuf,
     helper: Helper,
-    asked: Arc<AtomicBool>,
+    between: Between,
     now: Rules,
 }
 
 // ── The thread ────────────────────────────
+fn held<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Work {
     fn read_now(&mut self, now: Now) {
         let go_on = || {
@@ -77,7 +94,7 @@ impl Work {
             true
         };
         let reading = to_its_end(|| {
-            let reading = mirage::read(&now.shot.picture, &mut self.helper, go_on)?;
+            let reading = mirage::read(&now.shot.picture, &mut self.helper, go_on, |_| {})?;
             let reading = reading.ok_or("Mirage stopped before the end.")?;
             // So it isn't read twice. A reading that can't be kept is still the one that was asked for.
             if let Some(path) = &now.path
@@ -103,7 +120,16 @@ impl Work {
 
     /// Reads what waits in the catalog until nothing does, or something else is asked.
     fn read_waiting(&mut self) {
-        let asked = self.asked.clone();
+        let Between { asked, open, so_far } = self.between.clone();
+        let window = self.window.clone();
+        // What's open shows it as it's read. One that's opened later finds it kept here.
+        let tell = |id: i64, reading: &Reading| {
+            let reading = Arc::new(reading.clone());
+            *held(&so_far) = Some((id, reading.clone()));
+            if *held(&open) == Some(id) {
+                window.update(move |s, tx| viewer::reads(s, id, reading, tx));
+            }
+        };
         let read = to_its_end(|| {
             let mut catalog = Catalog::open(&self.dir)?;
             while !asked.load(Ordering::SeqCst) {
@@ -111,7 +137,10 @@ impl Work {
                     pace::stand_back();
                     !asked.load(Ordering::SeqCst)
                 };
-                let Some(id) = shelf::read_next(&mut catalog, &mut self.helper, &self.now.rules, go_on)? else { break };
+                let first = *held(&open);
+                let read = shelf::read_next(&mut catalog, &mut self.helper, &self.now.rules, first, go_on, tell);
+                *held(&so_far) = None;
+                let Some(id) = read? else { break };
                 self.window.update(move |s, _| library::was_read(s, id));
             }
             Ok(())
@@ -144,7 +173,7 @@ impl Work {
             };
             let Some(first) = ask else { return };
             // Before the rest is taken: an ask that comes now is seen in the next round.
-            self.asked.store(false, Ordering::SeqCst);
+            self.between.asked.store(false, Ordering::SeqCst);
             for ask in std::iter::once(first).chain(asks.try_iter()) {
                 match ask {
                     Ask::Rules(rules) => {
@@ -175,29 +204,49 @@ impl Reader {
         let (asks, asked_for) = channel();
         let (program, engine) = config::mirage();
         let helper = Helper::new(program, vec![engine.to_string_lossy().into_owned()]);
-        let asked = Arc::new(AtomicBool::new(false));
+        let between = Between::default();
         let rules = Rules { on: settings.mirage.on, rules: settings.mirage.rules.clone() };
-        let work = Work { window, dir, helper, asked: asked.clone(), now: rules.clone() };
+        let work = Work { window, dir, helper, between: between.clone(), now: rules.clone() };
         let thread = std::thread::Builder::new().name("mirage".into()).spawn(move || work.run(&asked_for));
         if let Err(error) = thread {
             eprintln!("broshot: can't start reading: {error}");
             return Reader(None);
         }
-        let reader = Reader(Some(Live { asks: Mutex::new(asks), asked, rules }));
+        let reader = Reader(Some(Live { asks: Mutex::new(asks), between, rules }));
         reader.look();
         reader
     }
 
     fn ask(&self, ask: Ask) {
         let Some(live) = &self.0 else { return };
-        live.asked.store(true, Ordering::SeqCst);
+        // What only waits has its turn after the one that's being read, which would begin anew.
+        if !matches!(ask, Ask::Look) {
+            live.between.asked.store(true, Ordering::SeqCst);
+        }
         // A thread that ended reads nothing more; the catalog still knows what waits.
-        let _ = live.asks.lock().unwrap_or_else(PoisonError::into_inner).send(ask);
+        let _ = held(&live.asks).send(ask);
     }
 
     /// Reads what waits in the catalog.
     pub fn look(&self) {
         self.ask(Ask::Look);
+    }
+
+    /// The screenshot `id` is open now, or none. If it `waits`, it's read before the others. Gives what's known of it when
+    /// it's being read already.
+    pub fn open(&self, id: Option<i64>, waits: bool) -> Option<Arc<Reading>> {
+        let live = self.0.as_ref()?;
+        *held(&live.between.open) = id;
+        let now = held(&live.between.so_far).clone();
+        match now {
+            Some((read, so_far)) if Some(read) == id => return Some(so_far),
+            Some(_) if waits => live.between.asked.store(true, Ordering::SeqCst),
+            _ => {}
+        }
+        if waits {
+            self.look();
+        }
+        None
     }
 
     /// Reads this one before the others, for its text.
@@ -215,5 +264,35 @@ impl Reader {
         live.rules = Rules { on: mirage.on, rules: mirage.rules.clone() };
         let rules = live.rules.clone();
         self.ask(Ask::Rules(rules));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_open_screenshot_goes_first_and_nothing_else_stops_a_reading() {
+        let (asks, asked_for) = channel();
+        let between = Between::default();
+        let rules = Rules::default();
+        let reader = Reader(Some(Live { asks: Mutex::new(asks), between: between.clone(), rules }));
+        let stops = || between.asked.swap(false, Ordering::SeqCst);
+        let looks = || asked_for.try_iter().filter(|ask| matches!(ask, Ask::Look)).count();
+
+        // Another screenshot was taken while one is read: that one goes on, and the new one is next.
+        let so_far = Arc::new(Reading { description: "A cat".into(), ..Reading::default() });
+        *held(&between.so_far) = Some((7, so_far.clone()));
+        reader.look();
+        assert_eq!((stops(), looks()), (false, 1));
+        // The one that's read is opened: it shows what's known, and goes on too.
+        assert_eq!(reader.open(Some(7), true), Some(so_far));
+        assert_eq!((stops(), looks(), *held(&between.open)), (false, 0, Some(7)));
+        // Another that waits is opened: it takes the turn.
+        assert_eq!(reader.open(Some(8), true), None);
+        assert_eq!((stops(), looks(), *held(&between.open)), (true, 1, Some(8)));
+        // One that's read long ago is opened, then none.
+        assert_eq!((reader.open(Some(3), false), reader.open(None, false)), (None, None));
+        assert_eq!((stops(), looks(), *held(&between.open)), (false, 0, None));
     }
 }

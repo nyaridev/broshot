@@ -14,6 +14,7 @@ use broshot_core::settings::{self, After, Preset, Settings, Theme};
 use broshot_core::tags::Rule;
 use broshot_core::{Area, Picture, names, save};
 use chrono::{Local, TimeZone};
+use iro_ui::rune::Tx;
 
 use crate::app::{App, Jobs, Scene, View, fonts};
 use crate::capture::{Kind, Standing};
@@ -101,6 +102,13 @@ pub const SCENES: &[Scene] = &[
     ("viewer-dark", |s| *s = dark(viewer(0, false))),
     ("viewer-objects", |s| *s = viewer(2, true)),
     ("viewer-objects-dark", |s| *s = dark(viewer(2, true))),
+    ("viewer-reading", |s| *s = half_read()),
+    ("viewer-reading-dark", |s| *s = dark(half_read())),
+    ("viewer-reads-dark", |s| {
+        *s = dark(half_read());
+        s.viewer = s.viewer.take().map(|viewer| viewer.half(so_far(0)));
+        s.act = Some(Box::new(|s, tx| read_on(s, 0, tx)));
+    }),
     ("editor", |s| *s = editing(Tool::Arrow, None)),
     ("editor-dark", |s| *s = dark(editing(Tool::Arrow, None))),
     ("editor-crop", |s| *s = editing(Tool::Crop, Some(CROP))),
@@ -475,6 +483,35 @@ pub fn viewer(which: usize, boxes: bool) -> App {
     let (picture, reading) = &DRAWN[which];
     s.viewer = Some(viewer::State::pretend(&entry, picture, reading.clone(), boxes));
     s
+}
+
+/// What Mirage knows of the first screenshot after so many pieces: the objects and what it takes it for, then its text.
+pub fn so_far(step: usize) -> Reading {
+    let mut reading = DRAWN[0].1.clone();
+    reading.objects = vec![Object { name: "invoice".into(), area: [60.0, 90.0, 900.0, 520.0], score: 0.8 }];
+    reading.lines.truncate(step.saturating_sub(1) * 2);
+    if step == 0 { Reading::default() } else { reading }
+}
+
+/// The first screenshot open while Mirage is halfway through it.
+pub fn half_read() -> App {
+    let mut s = viewer(0, false);
+    s.viewer = s.viewer.take().map(|viewer| viewer.half(so_far(2)));
+    s
+}
+
+/// Goes on reading it, a piece every quarter of a second, to its end.
+fn read_on(s: &mut App, step: usize, tx: &mut Tx) {
+    if tx.clock() >= 0.25 * step as f64 {
+        if step == 4 {
+            let viewer = s.viewer.as_mut().expect("it's open");
+            return viewer.finish(so_far(step), tx);
+        }
+        viewer::reads(s, 1, so_far(step).into(), tx);
+        return read_on(s, step + 1, tx);
+    }
+    s.act = Some(Box::new(move |s, tx| read_on(s, step, tx)));
+    crate::wake::Wake::Viewer.after(tx, 0.02);
 }
 
 pub fn editing(tool: Tool, crop: Option<Area>) -> App {

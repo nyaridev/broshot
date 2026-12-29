@@ -2,18 +2,19 @@
 
 // ── Imports ───────────────────────────────
 use broshot_core::catalog::{Entry, State as Standing};
+use broshot_core::mirage::Reading;
 use iro_ui::rune::{El, Icon, ScrollSpec, Tx, col, el, row};
 use iro_ui::style::Look;
 use iro_ui::{
     Button, Chip, ChipSize, EmptyState, IconButton, IconSize, SectionTitle, Size, Spinner, TextField, Variant, icons,
 };
 
-use super::{Shows, State, add_tag, close, layer, place, read_again, remove_tag, step};
+use super::{Shows, State, add_tag, close, is_reading, layer, place, read_again, remove_tag, step};
 use crate::app::App;
 use crate::parts::{fields, tile};
 use crate::shell::center;
 use crate::theme::{color, px, title, words};
-use crate::{editor, folders, format, library};
+use crate::{editor, folders, format, library, motion};
 
 // ── Constants ─────────────────────────────
 /// The width of what's beside the picture, in points.
@@ -38,8 +39,9 @@ fn bar(s: &App, look: &Look, viewer: &State, entry: &Entry) -> El {
             viewer.boxes = !viewer.boxes;
         }
     });
-    let copy_text = Button::new("Copy text").key("copy-text").size(Size::Sm).icon(&icons::TYPE).disabled(!text);
-    let copy_text = copy_text.on_press(move |s: &mut App| library::copy_text(s, id));
+    let copy_text = Button::new("Copy text").key("copy-text").size(Size::Sm).icon(&icons::TYPE);
+    let copy_text = copy_text.disabled(!text && !is_reading(s, id));
+    let copy_text = copy_text.on_press(move |s: &mut App, tx: &mut Tx| library::copy_text(s, id, tx));
     let (own, shown, edited) = (path.clone(), path.clone(), path);
     let copy = Button::new("Copy picture").key("copy-picture").size(Size::Sm).icon(&icons::COPY);
     let copy = copy.on_press(move |s: &mut App| library::copy_picture(s, own.clone()));
@@ -82,6 +84,9 @@ fn picture(look: &Look, viewer: &State, entry: &Entry) -> El {
             let boxes = boxes.map(|(at, object)| layer::boxed(look, object, size, lit(at)).key(format!("box-{at}")));
             sheet = sheet.children(boxes);
         }
+        if viewer.partial || viewer.marked.is_some() {
+            sheet = sheet.children(reading.lines.iter().map(|line| layer::marked(look, line, size)));
+        }
         let text = layer::over(&layer::words(&reading.lines, size));
         sheet = sheet.child(text.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)));
     }
@@ -122,27 +127,29 @@ fn tags(look: &Look, viewer: &State, entry: &Entry) -> El {
     section(look, &icons::TAGS, "Tags", chips.into_iter().chain([field.w_full()]).collect())
 }
 
-/// What Mirage said of it, or how far it is.
-fn read(s: &App, look: &Look, viewer: &State, entry: &Entry) -> Vec<El> {
+/// What Mirage said of it, or how far it is. While it reads each thing comes as soon as it's known, under what's there.
+fn read(s: &App, look: &Look, viewer: &State, entry: &Entry) -> El {
     let small = |text: &str, tone: &str| words(look, text, "--iro-text-sm", tone).wrap();
     let again = |label: &str| {
         Button::new(label).key("read-again").size(Size::Sm).icon(&icons::REFRESH).on_press(read_again).build(look)
     };
-    if viewer.is_waiting(s) {
-        let line = row().gap(px(look, "--iro-space-2")).items_center().child(Spinner::new().build(look));
-        return vec![section(look, &icons::SPARKLES, "Mirage", vec![line.child(small("Reading", "--iro-fg-2"))])];
-    }
-    let Some(reading) = &viewer.reading else {
+    let (reads, nothing) = (is_reading(s, viewer.id), Reading::default());
+    let known = viewer.reading.as_deref().filter(|_| reads || !viewer.partial);
+    let Some(reading) = known.or(reads.then_some(&nothing)) else {
         let (line, button) = match entry.state {
             _ if !s.settings.mirage.on => ("Mirage is off. Turn it on in Settings.", None),
             Standing::Failed => ("Mirage couldn't read this screenshot.", Some(again("Read again"))),
             _ => ("Mirage hasn't read this screenshot yet.", Some(again("Read it"))),
         };
         let inside = [small(line, "--iro-fg-2")].into_iter().chain(button).collect();
-        return vec![section(look, &icons::SPARKLES, "Mirage", inside)];
+        return section(look, &icons::SPARKLES, "Mirage", inside);
     };
-    let mut parts = Vec::new();
-    if !reading.objects.is_empty() {
+    // Each brings its own room, so nothing moves for one that isn't there.
+    let part = |name: &str, inside: Option<El>| {
+        let inside = inside.map(|inside| col().w_full().pb(px(look, "--iro-space-5")).child(inside));
+        motion::fold(look, format!("part-{name}"), inside)
+    };
+    let objects = (!reading.objects.is_empty()).then(|| {
         let named = reading.objects.iter().enumerate().map(|(at, object)| {
             let chip = Chip::new(object.name.as_str()).key(format!("object-{at}")).size(ChipSize::Sm);
             let lit = viewer.boxes && viewer.lit == Some(at);
@@ -153,8 +160,8 @@ fn read(s: &App, look: &Look, viewer: &State, entry: &Entry) -> Vec<El> {
             })
         });
         let chips = row().w_full().flex_wrap().gap(px(look, "--iro-space-2"));
-        parts.push(section(look, &icons::SHAPES, "Objects", vec![chips.children(named.map(|chip| chip.build(look)))]));
-    }
+        section(look, &icons::SHAPES, "Objects", vec![chips.children(named.map(|chip| chip.build(look)))])
+    });
     let mut said = Vec::new();
     if !reading.description.is_empty() {
         said.push(small(&reading.description, "--iro-fg").selectable(true).key("description"));
@@ -162,12 +169,33 @@ fn read(s: &App, look: &Look, viewer: &State, entry: &Entry) -> Vec<El> {
     if !reading.scene.is_empty() {
         said.push(small(&reading.scene, "--iro-fg-2").selectable(true).key("scene"));
     }
-    if reading.lines.is_empty() {
+    if reading.lines.is_empty() && !reads {
         said.push(small("No text found.", "--iro-fg-3").key("no-text"));
     }
-    said.push(row().child(again("Read again")).key("again"));
-    parts.push(section(look, &icons::SPARKLES, "Mirage", said));
-    parts
+    let said = (!said.is_empty()).then(|| {
+        let small = px(look, "--iro-space-2");
+        col().w_full().gap(small).pb(small).children(said)
+    });
+    // The sign that there's more to come is where the button will be, and as high.
+    let (key, end) = if reads {
+        let line = row().gap(px(look, "--iro-space-2")).items_center().child(Spinner::new().build(look));
+        ("reads", line.child(small("Still reading", "--iro-fg-2")).role("status"))
+    } else {
+        ("again", row().child(again("Read again")))
+    };
+    let end = motion::swap(look, key, end.min_h(px(look, "--iro-control-sm")));
+    let mirage = col().w_full().child(motion::fold(look, "said", said)).child(end);
+    let mirage = section(look, &icons::SPARKLES, "Mirage", vec![mirage]);
+    let text = (!reading.lines.is_empty()).then(|| {
+        let line = |line: &broshot_core::mirage::Line| {
+            let words = words(look, line.text.as_str(), "--iro-text-sm", "--iro-fg-2").wrap_anywhere();
+            motion::line(look, format!("line-{}", layer::key(line)), words.w_full().selectable(true))
+        };
+        let lines = col().w_full().selection_group(true).children(reading.lines.iter().map(line));
+        section(look, &icons::TYPE, "Text", vec![lines.key("lines")])
+    });
+    let parts = [part("objects", objects), part("mirage", Some(mirage)), part("text", text)];
+    col().w_full().children(parts)
 }
 
 // ── Public API ────────────────────────────
@@ -179,9 +207,10 @@ pub fn view(s: &App, look: &Look) -> Option<El> {
         // The library is still being read.
         return Some(center(look, Spinner::new().build(look)));
     };
-    let mut parts = vec![about(look, entry), tags(look, viewer, entry)];
-    parts.extend(read(s, look, viewer, entry));
-    let side = col().w_full().gap(px(look, "--iro-space-5")).pb(gap).pr(gap).children(parts);
+    let parts = [about(look, entry), tags(look, viewer, entry), read(s, look, viewer, entry)];
+    // Another screenshot is another page: nothing of the one before unfolds or fades on it.
+    let side =
+        col().w_full().gap(px(look, "--iro-space-5")).pr(gap).children(parts).key(format!("about-{}", viewer.id));
     let side =
         col().w(SIDE).min_w(SIDE).h_full().min_h(0.0).scroll(ScrollSpec::default()).key("viewer-side").child(side);
     let main = row().w_full().grow(1.0).min_h(0.0).gap(gap).child(picture(look, viewer, entry)).child(side);

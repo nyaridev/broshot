@@ -4,9 +4,10 @@
 // ── Imports ───────────────────────────────
 use broshot_core::mirage::{Bounds, Line, Object};
 use iro_ui::rune::text::PositionedText;
-use iro_ui::rune::{El, el, positioned_text, row, text};
+use iro_ui::rune::{El, Transition, el, positioned_text, row, text};
 use iro_ui::style::Look;
 
+use crate::motion;
 use crate::theme::{color, face, mark, px};
 
 // ── Private helpers ───────────────────────
@@ -54,24 +55,41 @@ pub fn over(text: &PositionedText) -> El {
     positioned_text(text).w_full().h_full().selection_color(mark().alpha(0.35)).key("picture-text")
 }
 
-/// A box around an object with its name on it; the one that's `lit` stands out.
-pub fn boxed(look: &Look, object: &Object, (width, height): (u32, u32), lit: bool) -> El {
-    let [left, top, right, bottom]: Bounds = object.area;
+/// Where a box is on a picture of `size`, for something laid over it.
+fn placed(what: El, [left, top, right, bottom]: Bounds, (width, height): (u32, u32)) -> El {
     let (width, height) = (width as f32, height as f32);
+    what.pin_frac(
+        Some((left / width).clamp(0.0, 1.0)),
+        Some((top / height).clamp(0.0, 1.0)),
+        Some((1.0 - right / width).clamp(0.0, 1.0)),
+        Some((1.0 - bottom / height).clamp(0.0, 1.0)),
+    )
+    .inert()
+}
+
+/// A mark on a line Mirage just read. It comes and goes softly, and never moves.
+pub fn marked(look: &Look, line: &Line, size: (u32, u32)) -> El {
+    let motion = motion::curve(look, "--iro-dur");
+    let mark = el().radius(px(look, "--iro-radius-xs")).fill(mark().alpha(0.2));
+    let mark = mark.transition(Transition::opacity()).transition_motion(motion, motion);
+    placed(mark, line.area, size).key(format!("mark-{}", key(line)))
+}
+
+/// What a line goes by as long as it stays where it is.
+pub fn key(line: &Line) -> String {
+    let [left, top, ..] = line.area;
+    format!("{left:.0}-{top:.0}-{}", line.text)
+}
+
+/// A box around an object with its name on it; the one that's `lit` stands out.
+pub fn boxed(look: &Look, object: &Object, size: (u32, u32), lit: bool) -> El {
     let (accent, small) = (mark(), px(look, "--iro-radius-xs"));
     let font = face(look, &[("font-size", "var(--iro-text-xs)"), ("font-weight", "600")]);
     let name = text(object.name.as_str()).font(font).color(color(look, "--iro-on-image"));
     let name = row().px(px(look, "--iro-space-1")).radius(small).fill(accent).child(name);
     let edge = el().radius(small).border(if lit { 3.0 } else { 1.5 }, accent);
     let edge = if lit { edge.fill(accent.alpha(0.18)) } else { edge };
-    edge.child(name.pin(Some(0.0), Some(0.0), None, None))
-        .pin_frac(
-            Some((left / width).clamp(0.0, 1.0)),
-            Some((top / height).clamp(0.0, 1.0)),
-            Some((1.0 - right / width).clamp(0.0, 1.0)),
-            Some((1.0 - bottom / height).clamp(0.0, 1.0)),
-        )
-        .inert()
+    placed(edge.child(name.pin(Some(0.0), Some(0.0), None, None)), object.area, size)
 }
 
 #[cfg(test)]

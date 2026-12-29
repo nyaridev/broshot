@@ -69,6 +69,8 @@ pub struct State {
     urgent: bool,
     /// How many wait for Mirage, and how many nobody asked it to read.
     left: (usize, usize),
+    /// The screenshot whose text is copied as soon as Mirage has read all of it.
+    copies: Option<i64>,
     /// The screenshot that's asked about before it goes to the trash.
     pub deleting: Option<i64>,
 }
@@ -242,6 +244,9 @@ pub fn was_read(s: &mut App, id: i64) {
     s.library.wanted = true;
     s.library.left.0 = s.library.left.0.saturating_sub(1);
     viewer::was_read(s, id);
+    if s.library.copies.take_if(|copies| *copies == id).is_some() {
+        copy_all_text(s, id);
+    }
 }
 
 /// Reads the library when it's due, and answers what's asked; says whether that changed.
@@ -296,8 +301,22 @@ pub fn copy_picture(s: &mut App, path: PathBuf) {
     });
 }
 
-/// Copies all of a screenshot's text.
-pub fn copy_text(s: &mut App, id: i64) {
+/// Copies all of a screenshot's text, once Mirage has read it all.
+pub fn copy_text(s: &mut App, id: i64, tx: &mut Tx) {
+    if viewer::is_reading(s, id) {
+        s.library.copies = Some(id);
+        return s.done("The text is copied when all of it is read", tx);
+    }
+    copy_all_text(s, id);
+}
+
+/// Whether a screenshot's text is copied when it's read.
+#[cfg(test)]
+pub fn copies(s: &App, id: i64) -> bool {
+    s.library.copies == Some(id)
+}
+
+fn copy_all_text(s: &mut App, id: i64) {
     let work = move |dir: PathBuf| {
         let reading: Option<mirage::Reading> = Catalog::open(&dir)?.reading(id)?;
         let text = reading.map(|reading| reading.text()).unwrap_or_default();

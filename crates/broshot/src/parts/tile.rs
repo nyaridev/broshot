@@ -38,7 +38,7 @@ pub fn menu(entry: &Entry) -> Menu {
         OPEN => viewer::open(s, id),
         EDIT => editor::open_file(s, path.clone()),
         COPY => library::copy_picture(s, path.clone()),
-        COPY_TEXT => library::copy_text(s, id),
+        COPY_TEXT => library::copy_text(s, id, tx),
         REVEAL => folders::reveal(s, path.clone(), tx),
         _ => s.library.deleting = Some(id),
     })

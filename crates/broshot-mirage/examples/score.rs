@@ -37,15 +37,25 @@ fn main() {
     for (name, truth) in truth {
         let picture = Picture::read(&folder.join(format!("{name}.png"))).unwrap();
         let start = Instant::now();
-        let reading = mirage::read(&picture, &mut helper, || true).unwrap().unwrap();
+        let (mut seen, mut first) = (None, None);
+        let so_far = |reading: &mirage::Reading| {
+            seen.get_or_insert_with(|| start.elapsed());
+            if !reading.lines.is_empty() {
+                first.get_or_insert_with(|| (start.elapsed(), reading.lines.len()));
+            }
+        };
+        let reading = mirage::read(&picture, &mut helper, || true, so_far).unwrap().unwrap();
         let took = start.elapsed();
+        let seen = seen.unwrap_or(took);
+        let (soon, lines) = first.unwrap_or((took, reading.lines.len()));
         let (wanted, read) = (words(&truth), words(&reading.text()));
         let fold = |words: &[String]| words.iter().map(|word| search::fold(word)).collect::<Vec<_>>();
         let found = wanted.iter().filter(|word| search::has(&reading.text(), word)).count();
         println!(
-            "{name} {}x{}: {took:.1?}, words exact {}%, without accents {}%, found by search {}%, right of those read {}%",
+            "{name} {}x{}: objects after {seen:.1?}, {lines} lines after {soon:.1?}, all {} after {took:.1?}, words exact {}%, without accents {}%, found by search {}%, right of those read {}%",
             picture.width,
             picture.height,
+            reading.lines.len(),
             share(&wanted, &read),
             share(&fold(&wanted), &fold(&read)),
             100 * found / wanted.len().max(1),

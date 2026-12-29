@@ -310,12 +310,13 @@ impl Catalog {
         self.db.execute(sql, []).map_err(wrong)
     }
 
-    /// The next screenshot that waits for Mirage, the newest first.
-    pub fn next_waiting(&self) -> Result<Option<Entry>, String> {
+    /// The next screenshot that waits for Mirage: the one with the id `first` if it does, then the newest.
+    pub fn next_waiting(&self, first: Option<i64>) -> Result<Option<Entry>, String> {
         let sql = format!(
-            "SELECT {COLUMNS} FROM shots WHERE present = 1 AND state = 1 ORDER BY tries, taken DESC, id DESC LIMIT 1"
+            "SELECT {COLUMNS} FROM shots WHERE present = 1 AND state = 1
+             ORDER BY id IS ?1 DESC, tries, taken DESC, id DESC LIMIT 1"
         );
-        self.db.query_row(&sql, [], entry).optional().map_err(wrong)
+        self.db.query_row(&sql, [first], entry).optional().map_err(wrong)
     }
 
     /// How many wait for Mirage, and how many nobody asked it to read.
@@ -429,8 +430,11 @@ mod tests {
         let old = New { waiting: false, ..new("old.png", 1) };
         catalog.update(&[old, new("a.png", 2), new("b.png", 3)], &[]).unwrap();
         assert_eq!(catalog.left().unwrap(), (2, 1));
-        let next = |catalog: &Catalog| catalog.next_waiting().unwrap().map(|entry| (entry.id, entry.path));
+        let next = |catalog: &Catalog| catalog.next_waiting(None).unwrap().map(|entry| (entry.id, entry.path));
         let whole = |catalog: &Catalog, path: &str| catalog.entry(Path::new(path)).unwrap().unwrap();
+        let first = |id| catalog.next_waiting(Some(id)).unwrap().map(|entry| entry.path);
+        assert_eq!(first(whole(&catalog, "a.png").id), Some("a.png".into()), "the open one goes before it");
+        assert_eq!(first(whole(&catalog, "old.png").id), Some("b.png".into()), "that one doesn't wait");
         let (b, path) = next(&catalog).unwrap();
         assert_eq!(path, Path::new("b.png"));
         catalog.failed(b).unwrap();

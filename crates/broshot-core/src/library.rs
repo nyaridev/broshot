@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 use chrono::{DateTime, Local};
 
 use crate::catalog::{Catalog, Entry, Found, New, State};
-use crate::mirage::{self, Engine};
+use crate::mirage::{self, Engine, Reading};
 use crate::names::Shot;
 use crate::picture::Format;
 use crate::search::{Index, Match};
@@ -176,14 +176,17 @@ pub fn add(catalog: &mut Catalog, path: &Path, shot: &Shot, waiting: bool, rules
     }
 }
 
-/// Reads the next screenshot that waits for Mirage. Gives its id; none when nothing waits or `go_on` said no.
+/// Reads the next screenshot that waits for Mirage, `first` before the others. Gives its id; none when nothing waits or
+/// `go_on` said no. `so_far` hears of which one it reads what, from the start on; only all of it is kept.
 pub fn read_next(
     catalog: &mut Catalog,
     engine: &mut dyn Engine,
     rules: &[Rule],
+    first: Option<i64>,
     go_on: impl FnMut() -> bool,
+    mut so_far: impl FnMut(i64, &Reading),
 ) -> Result<Option<i64>, String> {
-    let Some(entry) = catalog.next_waiting()? else { return Ok(None) };
+    let Some(entry) = catalog.next_waiting(first)? else { return Ok(None) };
     // The file may have changed or gone since the last look at the folders. What's read of it now would be thrown away, and
     // it would wait forever.
     match found(entry.path.clone()) {
@@ -200,7 +203,9 @@ pub fn read_next(
         }
         _ => {}
     }
-    let read = Picture::read(&entry.path).and_then(|picture| mirage::read(&picture, engine, go_on));
+    so_far(entry.id, &Reading::default());
+    let so_far = |reading: &Reading| so_far(entry.id, reading);
+    let read = Picture::read(&entry.path).and_then(|picture| mirage::read(&picture, engine, go_on, so_far));
     match read {
         Ok(None) => return Ok(None),
         Ok(Some(reading)) => {
@@ -391,10 +396,10 @@ mod tests {
         let rules = [Rule { find: "faktura".into(), tag: "invoice".into() }];
         add(&mut home.catalog, &path, &shot, true, &rules).unwrap();
         assert_eq!(home.catalog.entries().unwrap()[0].tags, ["mail"], "known before it's read");
-        assert_eq!(read_next(&mut home.catalog, &mut Hello(true), &rules, || false), Ok(None));
-        assert!(read_next(&mut home.catalog, &mut Hello(false), &rules, || true).unwrap().is_some());
-        assert!(read_next(&mut home.catalog, &mut Hello(true), &rules, || true).unwrap().is_some());
-        assert_eq!(read_next(&mut home.catalog, &mut Hello(true), &rules, || true), Ok(None));
+        assert_eq!(read_next(&mut home.catalog, &mut Hello(true), &rules, None, || false, |_, _| {}), Ok(None));
+        assert!(read_next(&mut home.catalog, &mut Hello(false), &rules, None, || true, |_, _| {}).unwrap().is_some());
+        assert!(read_next(&mut home.catalog, &mut Hello(true), &rules, None, || true, |_, _| {}).unwrap().is_some());
+        assert_eq!(read_next(&mut home.catalog, &mut Hello(true), &rules, None, || true, |_, _| {}), Ok(None));
         assert_eq!(home.catalog.entries().unwrap()[0].tags, ["invoice", "mail"]);
         tag_again(&mut home.catalog, &[]).unwrap();
         assert_eq!(home.catalog.entries().unwrap()[0].tags, ["mail"]);
@@ -402,6 +407,45 @@ mod tests {
         let library = Library::load(&home.catalog).unwrap();
         assert_eq!(library.find(&Query { search: "hallo fakturą".into(), ..Query::default() }), (vec![0], 0));
         assert_eq!(library.find(&Query { search: "hello".into(), ..Query::default() }), (vec![0], 1));
+    }
+
+    #[test]
+    fn half_a_reading_is_told_and_never_kept() {
+        let mut home = Home::new();
+        let path = home.shots().join("wide.png");
+        // Two pieces, with something in each.
+        let mut picture = Picture::filled(1600, 300, [250; 4]);
+        (picture.rgba[400], picture.rgba[1500 * 4]) = (0, 0);
+        fs::write(&path, picture.encode(Format::Png, 90).unwrap()).unwrap();
+        add(&mut home.catalog, &path, &Shot::default(), true, &[]).unwrap();
+        // It stops after the first piece: asked to, then because the engine crashed.
+        for crashes in [false, true] {
+            let (mut asked, mut told) = (0, Vec::new());
+            let go_on = || {
+                asked += 1;
+                crashes || asked < 3
+            };
+            let mut engine = Stops { after: if crashes { 2 } else { 9 } };
+            let done = read_next(&mut home.catalog, &mut engine, &[], None, go_on, |id, so_far| {
+                told.push((id, so_far.clone()))
+            });
+            let entry = home.catalog.entries().unwrap().remove(0);
+            assert_eq!(done, Ok(crashes.then_some(entry.id)));
+            assert_eq!(told.iter().map(|(_, so_far)| so_far.lines.len()).collect::<Vec<_>>(), [0, 0, 1]);
+            assert_eq!((entry.state, home.catalog.reading(entry.id)), (State::Waiting, Ok(None)));
+        }
+    }
+
+    /// Says one word of each piece, and crashes after so many looks.
+    struct Stops {
+        after: usize,
+    }
+
+    impl Engine for Stops {
+        fn describe(&mut self, _: &[u8], _: u32, _: u32, _: &str) -> Result<String, String> {
+            self.after = self.after.checked_sub(1).ok_or("Mirage stopped while it was reading.")?;
+            Ok(r#"{"text":[{"string":"Hello","bbox":[10,100,300,200],"score":0.9}]}"#.into())
+        }
     }
 
     #[test]
@@ -428,7 +472,7 @@ mod tests {
         fs::write(&path, Picture::filled(30, 30, [1, 2, 3, 255]).encode(Format::Png, 90).unwrap()).unwrap();
         fs::remove_file(&other).unwrap();
         let mut rounds = 0;
-        while read_next(&mut home.catalog, &mut Hello(true), &[], || true).unwrap().is_some() {
+        while read_next(&mut home.catalog, &mut Hello(true), &[], None, || true, |_, _| {}).unwrap().is_some() {
             rounds += 1;
             assert!(rounds < 10, "it's read over and over");
         }

@@ -341,6 +341,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     shots::poll(s, now, tx);
     let found = library::poll(s, now, tx);
     editor::poll(s, now, tx);
+    let unmarked = viewer::poll(s, now, tx);
     let drawn = pictures::poll(s, now, tx);
     let opened = presets::poll(s);
     preferences::poll(s, now, tx);
@@ -350,7 +351,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let left = leaving::poll(s, tx);
     let snapped = std::mem::replace(&mut s.snapped, s.own_frame && edge::snapped()) != s.snapped;
     let toasts = s.toasts.poll(now, tx);
-    curtain::poll(s, now, tx) | acted | found | drawn | opened | left | snapped | toasts
+    curtain::poll(s, now, tx) | acted | found | drawn | opened | left | snapped | toasts | unmarked
 }
 
 /// The font words are drawn with in a picture; it takes a moment to read, so once.

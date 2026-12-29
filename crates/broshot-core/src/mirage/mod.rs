@@ -159,6 +159,19 @@ fn merge_lines(mut lines: Vec<Line>) -> Vec<Line> {
     kept
 }
 
+/// The lines that no piece in `left` can change any more. One that reaches into a piece that's still to be read may be cut
+/// off there, and would grow or be there twice.
+fn settled(mut lines: Vec<Line>, left: &[Area]) -> Vec<Line> {
+    lines.retain(|line| {
+        let [x, y, right, bottom] = line.area;
+        let meets = |piece: &Area| {
+            x < piece.right() as f32 && right > piece.x as f32 && y < piece.bottom() as f32 && bottom > piece.y as f32
+        };
+        !left.iter().any(meets)
+    });
+    lines
+}
+
 /// Sorts lines as they're read: from top to bottom, and those at one height from left to right.
 fn in_order(lines: &mut [Line]) {
     lines.sort_by(|a, b| a.area[1].total_cmp(&b.area[1]));
@@ -199,11 +212,14 @@ pub fn pieces(width: u32, height: u32) -> Vec<Area> {
     down.iter().flat_map(|y| across.iter().map(|x| piece(*x, *y))).collect()
 }
 
-/// Reads all of `picture` with `engine`. `go_on` is asked before each piece, and stops it by answering no.
+/// Reads all of `picture` with `engine`. `go_on` is asked before each piece, and stops it by answering no. `so_far` hears
+/// what's known after each piece but the last: first the objects and the description, then more and more lines, each as it
+/// stays.
 pub fn read(
     picture: &Picture,
     engine: &mut dyn Engine,
     mut go_on: impl FnMut() -> bool,
+    mut so_far: impl FnMut(&Reading),
 ) -> Result<Option<Reading>, String> {
     let mut ask = |area: Area, options: serde_json::Value| -> Result<Option<Answer>, String> {
         if !go_on() {
@@ -220,15 +236,22 @@ pub fn read(
     let Some(seen) = ask(picture.area(), whole)? else { return Ok(None) };
     reading.objects = merge_objects(seen.objects);
     (reading.scene, reading.description) = (seen.scene, seen.description);
+    so_far(&reading);
     let mut lines = Vec::new();
-    let pieces = pieces(picture.width, picture.height);
-    for piece in pieces.into_iter().filter(|piece| !flat(picture, *piece)) {
+    let mut pieces = pieces(picture.width, picture.height);
+    pieces.retain(|piece| !flat(picture, *piece));
+    for (at, piece) in pieces.iter().enumerate() {
         let text = json!({
             "sections": ["text"], "fields": ["bbox", "score"], "dense_text": true, "max_text_lines": 200,
             "max_tokens": 1536,
         });
-        let Some(found) = ask(piece, text)? else { return Ok(None) };
+        let Some(found) = ask(*piece, text)? else { return Ok(None) };
         lines.extend(found.lines.into_iter().filter(|line| line.score >= TEXT_SURE));
+        let left = &pieces[at + 1..];
+        if !left.is_empty() {
+            reading.lines = settled(merge_lines(lines.clone()), left);
+            so_far(&reading);
+        }
     }
     reading.lines = merge_lines(lines);
     Ok(Some(reading))
@@ -359,7 +382,9 @@ mod tests {
             ],
             Vec::new(),
         );
-        let reading = read(&half_empty(), &mut engine, || true).unwrap().unwrap();
+        let mut heard = Vec::new();
+        let reading = read(&half_empty(), &mut engine, || true, |so_far| heard.push(so_far.clone())).unwrap().unwrap();
+        assert_eq!(heard, [Reading { lines: Vec::new(), ..reading.clone() }], "the objects come before the text");
         assert_eq!(engine.1, [(2700, 200), (987, 200)], "the empty pieces are skipped");
         assert_eq!(
             (reading.text().as_str(), reading.lines[0].area.map(f32::round)),
@@ -372,11 +397,86 @@ mod tests {
         );
     }
 
+    /// Reads made-up lines as each piece sees them, cut off at its edges.
+    struct Cut {
+        lines: Vec<Line>,
+        left: Vec<Area>,
+    }
+
+    /// A letter's width in `Cut`.
+    const LETTER: f32 = 10.0;
+
+    impl Engine for Cut {
+        fn describe(&mut self, _: &[u8], _: u32, _: u32, options: &str) -> Result<String, String> {
+            if !options.contains("dense_text") {
+                return Ok("{}".into());
+            }
+            let piece = self.left.remove(0);
+            let (from, to) = (piece.x as f32, piece.right() as f32);
+            let seen = self.lines.iter().filter_map(|line| {
+                let [x, y, _, bottom] = line.area;
+                let inside = |at: usize| {
+                    let left = x + at as f32 * LETTER;
+                    left >= from && left + LETTER <= to
+                };
+                let kept: Vec<(usize, char)> = line.text.chars().enumerate().filter(|(at, _)| inside(*at)).collect();
+                let (first, last) = (kept.first()?.0 as f32, kept.last()?.0 as f32);
+                let down = |y: f32| (y - piece.y as f32) / piece.height as f32 * 1000.0;
+                let across = |x: f32| (x - from) / piece.width as f32 * 1000.0;
+                let (top, bottom) = (down(y), down(bottom));
+                (top >= 0.0 && bottom <= 1000.0).then(|| {
+                    let bounds = [across(x + first * LETTER), top, across(x + (last + 1.0) * LETTER), bottom];
+                    let text: String = kept.iter().map(|(_, letter)| letter).collect();
+                    json!({ "string": text, "bbox": bounds, "score": 0.9 })
+                })
+            });
+            Ok(json!({ "text": seen.collect::<Vec<_>>() }).to_string())
+        }
+    }
+
+    #[test]
+    fn what_is_shown_while_it_reads_stays_as_it_is() {
+        let (width, height) = (2900, 2000);
+        let mut picture = Picture::filled(width, height, [255; 4]);
+        // Something in every piece.
+        for piece in pieces(width, height) {
+            let at = ((piece.y as u32 + 300) * width + piece.x as u32 + 300) as usize * 4;
+            picture.rgba[at] = 0;
+        }
+        // Short ones beside each other, and some over two pieces and all three.
+        let text = "It was the seventeenth harbor lantern that nobody had counted, so Maya wrote it down again";
+        let mut lines = Vec::new();
+        for row in 0..60 {
+            let y = 20.0 + row as f32 * 32.0;
+            let long = [text.len(), 24, 3 * text.len()][row % 3];
+            let words: String = format!("{row} {}", [text; 3].join(" ")).chars().take(long).collect();
+            for x in (0..if row % 3 == 1 { 7 } else { 1 }).map(|n| 30.0 + n as f32 * 400.0) {
+                let words = words.trim();
+                lines.push(line(words, [x, y, x + words.len() as f32 * LETTER, y + 20.0]));
+            }
+        }
+        let count = lines.len();
+        let mut engine = Cut { lines, left: pieces(width, height) };
+        let mut heard: Vec<Reading> = Vec::new();
+        let whole = read(&picture, &mut engine, || true, |so_far| heard.push(so_far.clone())).unwrap().unwrap();
+        assert_eq!(heard.len(), pieces(width, height).len(), "after the objects and after each piece but the last");
+        assert_eq!(whole.lines.len(), count);
+        assert!(heard[1].lines.len() > 10, "the first piece's own lines show at once");
+        heard.push(whole);
+        for two in heard.windows(2) {
+            let gone: Vec<_> = two[0].lines.iter().filter(|line| !two[1].lines.contains(line)).collect();
+            assert!(gone.is_empty(), "shown, then changed: {gone:?}");
+        }
+    }
+
     #[test]
     fn an_empty_picture_asks_nothing_and_a_stop_is_heard() {
         let mut engine = Saved(Vec::new(), Vec::new());
-        assert_eq!(read(&Picture::filled(900, 900, [3; 4]), &mut engine, || true), Ok(Some(Reading::default())));
-        assert_eq!(read(&half_empty(), &mut engine, || false), Ok(None));
+        assert_eq!(
+            read(&Picture::filled(900, 900, [3; 4]), &mut engine, || true, |_| {}),
+            Ok(Some(Reading::default()))
+        );
+        assert_eq!(read(&half_empty(), &mut engine, || false, |_| {}), Ok(None));
         assert!(engine.1.is_empty());
     }
 }

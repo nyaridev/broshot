@@ -44,8 +44,8 @@ from a list; **Custom…** lets you write your own, where a `/` makes a subfolde
 
 **Reading** is done by [Mirage](https://huggingface.co/Cactus-Compute/mirage), a small model that comes with Broshot.
 It's good at clear text. Polish letters like ł and ó often come out as plain ones: a search finds them anyway, but check
-text you copy. Objects work best on photos; an app's window is mostly "text" to it. You can turn the reading off in
-**Settings**, under **Search**.
+text you copy. Objects work best on photos; an app's window is mostly "text" to it. A screenshot you open while it's read
+shows its text as it comes. You can turn the reading off in **Settings**, under **Search**.
 
 **Your files stay ordinary files.** Move, rename or delete them as you like. Only tags you add or remove by hand live in
 Broshot alone.

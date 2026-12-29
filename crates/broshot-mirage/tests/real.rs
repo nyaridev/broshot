@@ -32,7 +32,7 @@ fn the_helper_reads_a_picture() {
     }
 
     let mut helper = Helper::new(env!("CARGO_BIN_EXE_broshot-mirage").into(), vec![folder.display().to_string()]);
-    let reading = mirage::read(&picture, &mut helper, || true).unwrap().unwrap();
+    let reading = mirage::read(&picture, &mut helper, || true, |_| {}).unwrap().unwrap();
     let text = reading.text();
     for wanted in ["invoice 48210 lighthouse", "quick brown jumps lazy seventeen wizards study", "łódź kraków gdańsk"]
     {

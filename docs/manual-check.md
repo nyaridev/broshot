@@ -45,6 +45,7 @@ installer. Run it before a release, and after a change to the part it covers. `s
 - [ ] Every edge and corner resizes it smoothly, over a full library too. The header drags, snaps and maximizes it.
 - [ ] A right click on the header, a screenshot, a field and selected text each opens the app's own menu.
 - [ ] Text on a picture can be selected with the mouse and copied, and the marked letters are the ones under it.
+- [ ] A new screenshot opened at once shows its text as Mirage reads it, line by line where it stands, and nothing jumps.
 - [ ] The editor draws where the mouse is, also with the window on a monitor with another scale.
 - [ ] Delete puts the file in Windows' trash.
 - [ ] Theme: System follows Windows when its color mode changes. No flash of the other theme at start.

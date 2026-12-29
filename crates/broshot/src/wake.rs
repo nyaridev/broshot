@@ -17,6 +17,7 @@ pub enum Wake {
     Preferences,
     Snapped,
     Update,
+    Viewer,
 }
 
 // ── Public API ────────────────────────────
