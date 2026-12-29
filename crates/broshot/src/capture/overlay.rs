@@ -48,6 +48,13 @@ const GOES: Duration = Duration::from_millis(130);
 const SOLID: u8 = 255;
 
 // ── State ─────────────────────────────────
+/// What was picked: an area of the picture, or the window at a place in the list.
+#[derive(Clone, Copy)]
+pub enum Picked {
+    Area(Area),
+    Window(usize),
+}
+
 /// How the selection is shown.
 pub struct Stage {
     /// Each screen's scale, in the order `Select` has them.
@@ -89,8 +96,8 @@ struct Leaving {
 thread_local! {
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
     static LEAVING: Cell<Option<Leaving>> = const { Cell::new(None) };
-    /// How the selection ended: with an area, or without; none while it goes on.
-    static ENDED: Cell<Option<Option<Area>>> = const { Cell::new(None) };
+    /// How the selection ended: with something picked, or without; none while it goes on.
+    static ENDED: Cell<Option<Option<Picked>>> = const { Cell::new(None) };
 }
 
 pub struct Overlay(HWND);
@@ -187,7 +194,8 @@ fn hear(window: HWND, input: Input) {
     match outcome {
         // SAFETY: takes two numbers.
         Outcome::Pointer(to) => _ = unsafe { SetCursorPos(to.0 + at.0, to.1 + at.1) },
-        Outcome::Take(area) => ENDED.set(Some(Some(area))),
+        Outcome::Take(area) => ENDED.set(Some(Some(Picked::Area(area)))),
+        Outcome::Window(at) => ENDED.set(Some(Some(Picked::Window(at)))),
         Outcome::Cancel => ENDED.set(Some(None)),
         Outcome::Nothing | Outcome::Changed => {}
     }
@@ -302,8 +310,8 @@ fn on_top(window: HWND) {
 }
 
 // ── Public API ────────────────────────────
-/// How the open selection ended, once it did: with an area of the picture, or without.
-pub fn ended() -> Option<Option<Area>> {
+/// How the open selection ended, once it did: with something picked, or without.
+pub fn ended() -> Option<Option<Picked>> {
     ENDED.take()
 }
 

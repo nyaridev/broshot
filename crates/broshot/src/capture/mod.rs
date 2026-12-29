@@ -33,7 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 pub use keys::{Heard, Kind, Standing, Standings, caps};
-use overlay::{Overlay, Stage};
+use overlay::{Overlay, Picked, Stage};
 use pace::Pace;
 use paint::{Ink, Paint};
 use screens::Frozen;
@@ -256,16 +256,37 @@ impl Work {
         }
     }
 
-    /// The selection ended, with an area or without.
-    fn close(&mut self, taken: Option<Area>) {
+    /// The selection ended, with something picked or without.
+    fn close(&mut self, picked: Option<Picked>) {
         let Some(open) = self.open.take() else { return };
+        let to_picture = |area: Area| Area { x: area.x - open.at.0, y: area.y - open.at.1, ..area };
+        let window = match picked {
+            Some(Picked::Window(at)) => Some(at),
+            _ => None,
+        };
+        let taken = match picked {
+            Some(Picked::Area(area)) => Some(area),
+            Some(Picked::Window(at)) => Some(to_picture(open.windows[at].area)),
+            None => None,
+        };
         // First the screenshot, then what's left on the screen.
         open.overlay.look(|bgr| {
             let Some(inside) = taken.and_then(|area| area.within(bgr.area())) else {
                 return (self.tell)(Event::Cancelled);
             };
             let area = Area { x: inside.x + open.at.0, y: inside.y + open.at.1, ..inside };
-            self.tell_taken(bgr, inside, windows::shown_in(&open.windows, area), Some(area));
+            let Some(at) = window else {
+                return self.tell_taken(bgr, inside, windows::shown_in(&open.windows, area), Some(area));
+            };
+            let named = open.windows[at].named();
+            match windows::uncovered(&open.windows, at, bgr, open.at) {
+                Some(own) => {
+                    let whole = to_picture(open.windows[at].area);
+                    let inside = Area { x: inside.x - whole.x, y: inside.y - whole.y, ..inside };
+                    self.tell_taken(&own, inside, named, Some(area));
+                }
+                None => self.tell_taken(bgr, inside, named, Some(area)),
+            }
         });
         open.overlay.close();
     }

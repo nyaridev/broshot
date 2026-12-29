@@ -47,6 +47,8 @@ pub enum Outcome {
     /// The mouse pointer has to go there too.
     Pointer(Point),
     Take(Area),
+    /// The window at this place in the list.
+    Window(usize),
     Cancel,
 }
 
@@ -63,15 +65,20 @@ impl Select {
     }
 
     /// The front window under the pointer.
-    fn window(&self) -> Option<Area> {
-        self.windows.iter().copied().find(|area| area.contains(self.pointer))
+    fn window(&self) -> Option<usize> {
+        self.windows.iter().position(|area| area.contains(self.pointer))
+    }
+
+    /// Takes the window under the pointer, or the screen where there's none.
+    fn click(&self) -> Outcome {
+        self.window().map_or_else(|| Outcome::Take(self.screen()), Outcome::Window)
     }
 
     /// What would be taken now: the drawn area, or the window under the pointer; none while neither is meant.
     pub fn marked(&self) -> Option<Area> {
         match self.from {
             Some(from) => Some(Area::between(from, self.pointer)),
-            None if self.windows_only => Some(self.window().unwrap_or_else(|| self.screen())),
+            None if self.windows_only => Some(self.window().map_or_else(|| self.screen(), |at| self.windows[at])),
             None => None,
         }
     }
@@ -101,17 +108,18 @@ impl Select {
                 Outcome::Changed
             }
             Input::Press => Outcome::Nothing,
+            Input::Enter if self.windows_only => self.click(),
             Input::Enter => self.marked().map_or(Outcome::Nothing, Outcome::Take),
             Input::Release => {
                 if self.windows_only {
-                    return self.marked().map_or(Outcome::Nothing, Outcome::Take);
+                    return self.click();
                 }
                 let Some(from) = self.from else { return Outcome::Nothing };
                 let area = Area::between(from, self.pointer);
                 if area.width > CLICK || area.height > CLICK {
                     return Outcome::Take(area);
                 }
-                Outcome::Take(self.window().unwrap_or_else(|| self.screen()))
+                self.click()
             }
         }
     }
@@ -145,11 +153,13 @@ mod tests {
 
     #[test]
     fn a_click_takes_the_front_window_or_the_screen() {
-        for (at, taken) in [((150, 150), FRONT), ((60, 60), BACK), ((900, 700), LEFT), ((1400, 450), RIGHT)] {
+        let (front, back) = (Outcome::Window(0), Outcome::Window(1));
+        let screens = (Outcome::Take(LEFT), Outcome::Take(RIGHT));
+        for (at, taken) in [((150, 150), front), ((60, 60), back), ((900, 700), screens.0), ((1400, 450), screens.1)] {
             for windows_only in [false, true] {
                 let mut s = select(windows_only);
                 let clicked = [Input::Move(at), Input::Press, Input::Move((at.0 + 1, at.1)), Input::Release];
-                assert_eq!(all(&mut s, &clicked), Outcome::Take(taken), "{at:?}");
+                assert_eq!(all(&mut s, &clicked), taken, "{at:?}");
             }
         }
     }

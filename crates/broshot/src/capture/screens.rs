@@ -185,12 +185,12 @@ pub fn layout(width: u32, height: u32) -> BITMAPINFO {
     }
 }
 
-/// A copy of `desktop`, which `finish` may change before it's taken over.
-fn copy(desktop: Area, finish: impl FnOnce(&mut [u8], HDC)) -> Result<Picture, String> {
-    let (width, height) = (desktop.width, desktop.height);
+/// A picture that `draw` makes with Windows; none when it says that didn't work. It gets the pixels too, which are only
+/// right after `GdiFlush`.
+pub fn drawn(width: u32, height: u32, draw: impl FnOnce(&mut [u8], HDC) -> bool) -> Option<Picture> {
     let long = width as usize * height as usize * 4;
     if long == 0 {
-        return Err("Windows reports no screen.".into());
+        return None;
     }
     // SAFETY: the bitmap has `long` bytes, which `pixels` covers and which live until it's deleted; whatever is made here
     // is let go of here, on every way out.
@@ -199,15 +199,12 @@ fn copy(desktop: Area, finish: impl FnOnce(&mut [u8], HDC)) -> Result<Picture, S
         let memory = CreateCompatibleDC(screen);
         let mut bits: *mut c_void = null_mut();
         let bitmap = CreateDIBSection(memory, &layout(width, height), DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        let mut taken = Err("Windows didn't give a picture of the screen.".to_string());
+        let mut taken = None;
         if !bitmap.is_null() && !bits.is_null() {
             let before = SelectObject(memory, bitmap);
-            if BitBlt(memory, 0, 0, width as i32, height as i32, screen, desktop.x, desktop.y, SRCCOPY) != 0 {
-                GdiFlush();
-                finish(std::slice::from_raw_parts_mut(bits.cast::<u8>(), long), memory);
-                GdiFlush();
-                taken = Ok(std::slice::from_raw_parts(bits.cast::<u8>(), long).to_vec());
-            }
+            let done = draw(std::slice::from_raw_parts_mut(bits.cast::<u8>(), long), memory);
+            GdiFlush();
+            taken = done.then(|| std::slice::from_raw_parts(bits.cast::<u8>(), long).to_vec());
             SelectObject(memory, before);
             DeleteObject(bitmap);
         }
@@ -216,8 +213,28 @@ fn copy(desktop: Area, finish: impl FnOnce(&mut [u8], HDC)) -> Result<Picture, S
         let mut rgba = taken?;
         // Windows leaves the fourth byte at whatever it was.
         rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel[3] = 255);
-        Ok(Picture::new(width, height, rgba))
+        Some(Picture::new(width, height, rgba))
     }
+}
+
+/// A copy of `desktop`, which `finish` may change before it's taken over.
+fn copy(desktop: Area, finish: impl FnOnce(&mut [u8], HDC)) -> Result<Picture, String> {
+    let (width, height) = (desktop.width as i32, desktop.height as i32);
+    let picture = drawn(desktop.width, desktop.height, |pixels, memory| {
+        // SAFETY: the screen's place to draw is given back.
+        let done = unsafe {
+            let screen = GetDC(null_mut());
+            let done = BitBlt(memory, 0, 0, width, height, screen, desktop.x, desktop.y, SRCCOPY) != 0;
+            ReleaseDC(null_mut(), screen);
+            GdiFlush();
+            done
+        };
+        if done {
+            finish(pixels, memory);
+        }
+        done
+    });
+    picture.ok_or("Windows didn't give a picture of the screen.".into())
 }
 
 fn is_black(pixels: &[u8], desktop: Area, part: Area) -> bool {

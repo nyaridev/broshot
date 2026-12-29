@@ -131,6 +131,18 @@ impl Picture {
         Some(Picture { width: area.width, height: area.height, rgba })
     }
 
+    /// Puts `part` of `from` on this one with its top left at `x` and `y`. What has no room or isn't there is left out.
+    pub fn paste(&mut self, from: &Picture, part: Area, (x, y): (i32, i32)) {
+        let (right, down) = (x - part.x, y - part.y);
+        let moved = |area: Area, by: i32| Area { x: area.x + right * by, y: area.y + down * by, ..area };
+        let there = part.within(from.area()).and_then(|part| moved(part, 1).within(self.area()));
+        let Some(there) = there else { return };
+        let (stride, left, long) = (self.width as usize * 4, there.x as usize * 4, there.width as usize * 4);
+        for (y, row) in (there.y as usize..).zip(from.rows(moved(there, -1))) {
+            self.rgba[y * stride + left..][..long].copy_from_slice(row);
+        }
+    }
+
     /// Red, green and blue of `area` alone, as encoders and Mirage take them.
     pub fn rgb(&self, area: Area) -> Vec<u8> {
         let mut rgb = Vec::with_capacity(area.width as usize * area.height as usize * 3);
@@ -199,6 +211,17 @@ impl Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_is_pasted_as_far_as_there_is_room() {
+        let from = gradient(20, 10);
+        let mut to = Picture::filled(8, 8, [1; 4]);
+        to.paste(&from, Area { x: 16, y: 2, width: 10, height: 4 }, (6, -1));
+        assert_eq!((to.pixel(6, 0), to.pixel(7, 2)), (from.pixel(16, 3), from.pixel(17, 5)));
+        assert_eq!((to.pixel(5, 0), to.pixel(6, 3)), ([1; 4], [1; 4]));
+        to.paste(&from, Area { x: 30, y: 0, width: 5, height: 5 }, (0, 0));
+        assert_eq!(to.pixel(0, 0), [1; 4]);
+    }
 
     fn gradient(width: u32, height: u32) -> Picture {
         let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));

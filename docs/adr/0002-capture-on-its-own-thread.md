@@ -29,6 +29,9 @@ selection has to open in under 150 ms over every monitor, at any mix of scales.
   (`WDA_EXCLUDEFROMCAPTURE`), so nobody waits for it to leave. Only with a delay does it go, as that is for something in
   another app.
 - **The card shows as soon as the picture is taken** and says "Saving…" until it's saved.
+- **A picked window that another program's window covers draws itself** (`PrintWindow`), as it is at the click. Its own menus
+  and dialogs stay on it, from the frozen picture. One that's all to see is taken from the frozen picture, exactly as it was.
+  So is one that hangs, gives only black, or that Windows enlarges because it knows nothing of scaling.
 - **GDI first.** It takes all monitors at once. **Desktop Duplication** takes over for a screen in HDR, which GDI washes
   out, and for one that comes back all black, as some full-screen games do. HDR is brought down to normal colors at the
   brightness Windows shows normal content with.
@@ -72,4 +75,5 @@ picture drawn by the card itself took up to 26 ms then, instead of 1.4 ms.
 
 - HDR and full-screen games are written for and tested on made-up numbers only: `docs/manual-check.md` lists what a person
   with such a screen has to look at. A game that keeps the screen for itself may still minimize when the selection opens.
+- A covered window that's taken from the screen after all has what covers it on the picture.
 - Protected video stays black: Windows leaves it out of every capture.

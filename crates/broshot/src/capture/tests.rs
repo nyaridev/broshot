@@ -26,7 +26,7 @@ struct Hidden {
 }
 
 /// One test after the other: a desktop has one selection at a time.
-fn turn() -> impl Drop {
+pub fn turn() -> impl Drop {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }

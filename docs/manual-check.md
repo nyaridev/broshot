@@ -13,6 +13,7 @@ installer. Run it before a release, and after a change to the part it covers. `s
       flash. Meanwhile a click or a letter already goes to the app under it. With animations off in Windows it's at once.
 - [ ] While a game engine or a render has the PC busy, the magnifier stays with the pointer, also with a quick mouse.
 - [ ] "Window" follows the window under the pointer, and leaves out its shadow.
+- [ ] A window half behind another one is taken whole, without the other one. With a menu of its own open, that's on it.
 - [ ] The full screen is the one with the pointer. The last area is the same area again.
 - [ ] With "Show the mouse pointer" the pointer is there, at the right place and size.
 - [ ] After a delay of 5 seconds an open menu is on the picture.
