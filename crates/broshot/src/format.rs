@@ -28,6 +28,12 @@ pub fn path(path: &Path) -> String {
     path.display().to_string().replace('/', "\\")
 }
 
+/// The end of a path, which tells folders apart: "Pictures\Broshot".
+pub fn short(folder: &Path) -> String {
+    let names: Vec<_> = folder.iter().map(|name| name.to_string_lossy()).collect();
+    path(Path::new(&names[names.len().saturating_sub(2)..].join("\\")))
+}
+
 /// "Area", "Area and Window", "Area, Window and Last area".
 pub fn list(names: &[&str]) -> String {
     match names {

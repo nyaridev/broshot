@@ -25,6 +25,9 @@ pub const TOKENS: [(&str, &str); 13] = [
 ];
 /// The pattern a new preset has.
 pub const DEFAULT: &str = "{year}/{month}/{app}_{date}_{time}";
+/// Subfolders and names to pick from. One of each, put together, is a pattern.
+pub const READY_FOLDERS: [&str; 4] = ["", "{year}/", "{year}/{month}/", "{year}/{month}/{day}/"];
+pub const READY_NAMES: [&str; 3] = ["{app}_{date}_{time}", "{date}_{time}", "{title}"];
 /// The longest folder or file name, in UTF-16 units as Windows counts. It allows 255; this leaves room to number copies.
 const LONGEST_NAME: usize = 120;
 /// The longest whole path: past 259 many programs can't open a file.
@@ -108,6 +111,19 @@ fn pieces(pattern: &str) -> Vec<Result<&str, &str>> {
 }
 
 // ── Public API ────────────────────────────
+/// The ready subfolders a pattern begins with; none when it has others.
+pub fn ready_folders(pattern: &str) -> Option<&'static str> {
+    let folders = &pattern[..pattern.rfind(['/', '\\']).map_or(0, |at| at + 1)];
+    READY_FOLDERS.into_iter().find(|ready| *ready == folders)
+}
+
+/// The ready subfolders and name a pattern is made of; none when it's one of the user's own.
+pub fn ready(pattern: &str) -> Option<(&'static str, &'static str)> {
+    let folders = ready_folders(pattern)?;
+    let name = READY_NAMES.into_iter().find(|ready| *ready == &pattern[folders.len()..])?;
+    Some((folders, name))
+}
+
 /// What's wrong with a pattern, in words; none when nothing is.
 pub fn problem(pattern: &str) -> Option<String> {
     let known = |name: &str| TOKENS.iter().any(|(token, _)| *token == name);
@@ -199,6 +215,32 @@ mod tests {
             assert!(long(&path.to_string_lossy()) <= LONGEST_PATH, "{}", long(&path.to_string_lossy()));
             assert!(path.file_name().is_some_and(|name| !name.is_empty()));
         }
+    }
+
+    #[test]
+    fn a_pattern_is_a_ready_one_only_when_all_of_it_is() {
+        assert_eq!(ready(DEFAULT), Some(("{year}/{month}/", "{app}_{date}_{time}")));
+        for folders in READY_FOLDERS {
+            for name in READY_NAMES {
+                let pattern = format!("{folders}{name}");
+                assert_eq!(ready(&pattern), Some((folders, name)));
+                assert_eq!(problem(&pattern), None);
+            }
+        }
+        for own in [
+            "",
+            " {title}",
+            "{title} ",
+            "{month}/{title}",
+            "{year}\\{title}",
+            "{year}/{app}",
+            "{date}/{title}",
+            "/{title}",
+        ] {
+            assert_eq!(ready(own), None, "{own:?}");
+        }
+        assert_eq!(ready_folders("{year}/{width}"), Some("{year}/"));
+        assert_eq!(ready_folders("{app}/{title}"), None);
     }
 
     #[test]

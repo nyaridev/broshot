@@ -1,8 +1,6 @@
 //! After: the card under the buttons, in two lines: where a screenshot is saved, and what else happens to it.
 
 // ── Imports ───────────────────────────────
-use std::path::Path;
-
 use broshot_core::settings::After;
 use iro_ui::rune::{El, col, el, row};
 use iro_ui::style::Look;
@@ -10,8 +8,9 @@ use iro_ui::{Checkbox, IconButton, Panel, SelectOption, icons, tooltip};
 
 use crate::app::App;
 use crate::parts::fields;
+use crate::parts::rows::named;
 use crate::presets::{self, Goes};
-use crate::theme::{color, hint, px, title, unhovered};
+use crate::theme::{color, hint, px, unhovered};
 use crate::{format, motion};
 
 // ── Constants ─────────────────────────────
@@ -19,8 +18,6 @@ use crate::{format, motion};
 const ASK: &str = "ask";
 const NO: &str = "no";
 const NEW: &str = "new";
-/// The room for the names of the lines, so what they're about starts at one edge.
-const NAMES: f32 = 96.0;
 const LIST: f32 = 240.0;
 
 /// What can happen besides saving: its name, what it's good for, and where the settings keep it.
@@ -30,12 +27,6 @@ const COPY_TEXT: Extra = ("Copy the text in it", "Mirage reads it on this PC", |
 const EDIT: Extra = ("Open it in the editor", "To crop it, draw on it or blur something", |after| &mut after.edit);
 
 // ── Private helpers ───────────────────────
-/// The end of a path, which tells folders apart: "Pictures\Broshot".
-fn short(path: &Path) -> String {
-    let names: Vec<_> = path.iter().map(|name| name.to_string_lossy()).collect();
-    format::path(Path::new(&names[names.len().saturating_sub(2)..].join("\\")))
-}
-
 fn choose(s: &mut App, picked: &str) {
     let after = &mut s.settings.capture.after;
     match picked {
@@ -84,7 +75,7 @@ fn place(s: &App, look: &Look) -> El {
         Goes::Asks => hint(look, "You pick a place after each screenshot."),
         Goes::To(_) => {
             let preset = s.settings.in_use();
-            let line = hint(look, format!("{}, as {}", short(&preset.folder), preset.format.name()));
+            let line = hint(look, format!("{}, as {}", format::short(&preset.folder), preset.format.name()));
             tooltip(line, format::path(&preset.folder))
         }
     };
@@ -109,12 +100,6 @@ fn tick(s: &App, look: &Look, (label, about, at): Extra, on: bool, why: Option<&
     tooltip(tick.on_toggle(flip).build(look), why.unwrap_or(about))
 }
 
-/// One of the card's lines: its name, then what it's set to.
-fn line(look: &Look, name: &str, control: El) -> El {
-    let line = row().w_full().gap(px(look, "--iro-space-3")).items_center();
-    line.child(title(look, name).w(NAMES)).child(control.grow(1.0).min_w(0.0))
-}
-
 // ── Public API ────────────────────────────
 pub fn card(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     let space = |n: u8| px(look, &format!("--iro-space-{n}"));
@@ -129,7 +114,7 @@ pub fn card(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     let ticks = row().flex_wrap().gaps(space(3), space(5)).items_center().children(ticks);
     let rule = el().w_full().h(1.0).fill(color(look, "--iro-line"));
     let inside = col().w_full().gap(space(4)).px(space(2)).py(space(2));
-    let inside = inside.child(line(look, "Save to", goes)).child(rule).child(line(look, "Then also", ticks));
+    let inside = inside.child(named(look, "Save to", goes)).child(rule).child(named(look, "Then also", ticks));
     unhovered(Panel::new().build(look, |_| inside).w_full())
 }
 

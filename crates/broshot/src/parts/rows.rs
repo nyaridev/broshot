@@ -8,7 +8,16 @@ use iro_ui::style::Look;
 use iro_ui::{Computed, ListItem, Panel, Switch};
 
 use crate::app::App;
-use crate::theme::{heading, hint, px, unhovered};
+use crate::theme::{heading, hint, px, title, unhovered};
+
+/// The room for the names of `named` lines, so what they're about starts at one edge.
+const NAMES: f32 = 96.0;
+
+/// A line of a form: its name, then what it's set to. The control carries its own name.
+pub fn named(look: &Look, name: &str, control: El) -> El {
+    let line = row().w_full().gap(px(look, "--iro-space-3")).items_center();
+    line.child(title(look, name).w(NAMES)).child(control.grow(1.0).min_w(0.0))
+}
 
 /// A card: its title, which is what the eye finds first, a line on what it's for, a button for all of it, and its rows.
 pub fn card(look: &Look, title: &str, line: Option<&str>, action: Option<El>, rows: Vec<El>) -> El {

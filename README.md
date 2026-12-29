@@ -37,7 +37,8 @@ There's no release yet. To build the installer:
    also** what else happens: copy the picture, copy its text, or open the editor.
 
 **Places to save** each have a file name, a file type (PNG, JPG or WebP) with its quality, and a folder of their own if you
-like. Pick one under **Save to**, or **Ask each time**; the pencil changes it. A `/` in the name makes a subfolder.
+like. Pick one under **Save to**, or **Ask each time**; the pencil changes it. Names and subfolders are picked
+from a list; **Custom…** lets you write your own, where a `/` makes a subfolder.
 
 **When a folder is missing or full,** the screenshot goes to a safe folder in Broshot's own data, and Broshot says so.
 

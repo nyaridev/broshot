@@ -22,6 +22,7 @@ mod presets;
 mod reader;
 mod release;
 mod settings_page;
+mod sheet;
 mod shell;
 mod shots;
 mod system;

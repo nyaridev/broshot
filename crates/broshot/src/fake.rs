@@ -110,7 +110,11 @@ pub const SCENES: &[Scene] = &[
         s.editor.as_mut().unwrap().leaving = true;
     }),
     ("preset", |s| *s = editing_preset(1)),
-    ("preset-dark", |s| *s = dark(editing_preset(3))),
+    ("preset-dark", |s| *s = dark(editing_preset(1))),
+    ("preset-custom", |s| *s = editing_preset(3)),
+    ("preset-custom-dark", |s| *s = dark(editing_preset(3))),
+    ("preset-jpg", |s| *s = editing_jpg()),
+    ("preset-jpg-dark", |s| *s = dark(editing_jpg())),
     ("settings", |s| *s = on(View::Settings)),
     ("settings-dark", |s| *s = dark(on(View::Settings))),
     ("settings-listening", |s| {
@@ -373,6 +377,14 @@ fn editing_preset(id: u32) -> App {
     let mut s = app();
     s.presets.editing = Some(id);
     crate::presets::poll(&mut s);
+    s
+}
+
+/// The only preset there is, for JPG files in a folder of its own.
+fn editing_jpg() -> App {
+    let mut s = editing_preset(2);
+    s.settings.presets.retain(|preset| preset.id == 2);
+    (s.settings.presets[0].format, s.settings.presets[0].quality) = (Format::Jpg, 85);
     s
 }
 

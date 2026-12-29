@@ -13,6 +13,8 @@ use iro_ui::rune::{Color, Cx, El, TextStyle, text};
 use iro_ui::style::{Env, Look};
 use iro_ui::{Computed, Node, Settings, Style, Within};
 
+use crate::sheet::SHEET;
+
 // ── Constants ─────────────────────────────
 /// What marks something on a screenshot: a selection, an object's box. It's seen on light pictures and on dark ones,
 /// which the look's own accent, black or white, isn't.
@@ -36,6 +38,7 @@ pub fn look<S>(theme: Theme, cx: &mut Cx<S>) -> Rc<Look> {
         Style::Clean,
         &Settings {
             theme: Some(if dark { "dark" } else { "light" }.into()),
+            sheet: SHEET,
             env: Env { reduced_motion: cx.is_reduced_motion(), ..Env::default() },
             ..Settings::default()
         },

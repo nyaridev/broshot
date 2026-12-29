@@ -4,7 +4,7 @@
 mod dialog;
 
 // ── Imports ───────────────────────────────
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use broshot_core::names;
 use broshot_core::settings::Preset;
@@ -16,6 +16,10 @@ pub use dialog::view as dialog;
 use crate::app::App;
 use crate::format;
 
+// ── Constants ─────────────────────────────
+/// The choice of a name that shows its pattern. No ready name is called that.
+const CUSTOM: &str = "custom";
+
 // ── State ─────────────────────────────────
 #[derive(Default)]
 pub struct State {
@@ -25,7 +29,9 @@ pub struct State {
     name: TextEdit,
     pattern: TextEdit,
     typed_of: Option<u32>,
-    /// The dialog shows every field for a file's name.
+    /// The dialog shows the pattern itself, also when it's a ready one: "Custom…" was picked.
+    custom: bool,
+    /// It shows every field for a file's name.
     all_fields: bool,
 }
 
@@ -61,6 +67,29 @@ fn set_folder(s: &mut App, folder: PathBuf) {
     crate::library::look(s);
 }
 
+/// Gives the open preset `pattern`, and the field of its dialog too.
+fn set_pattern(s: &mut App, pattern: String) {
+    s.presets.pattern = TextEdit::new(pattern.as_str());
+    change(s, |preset| preset.pattern = pattern);
+}
+
+/// A name was picked: a ready one, in the subfolders there were if those are ready ones too, or the pattern itself, which
+/// begins as what there was.
+fn use_name(s: &mut App, picked: &str) {
+    s.presets.custom = picked == CUSTOM;
+    if !s.presets.custom {
+        let folders = names::ready_folders(&s.presets.pattern.text).unwrap_or_default();
+        set_pattern(s, format!("{folders}{picked}"));
+    }
+}
+
+/// Subfolders were picked, for the ready name there is.
+fn use_folders(s: &mut App, folders: &str) {
+    if let Some((_, name)) = names::ready(&s.presets.pattern.text) {
+        set_pattern(s, format!("{folders}{name}"));
+    }
+}
+
 /// Takes the open preset away; its screenshots stay, in the library too.
 fn remove(s: &mut App) {
     let Some(Preset { id, folder, .. }) = open(s).cloned().filter(|_| s.settings.presets.len() > 1) else { return };
@@ -76,6 +105,11 @@ fn remove(s: &mut App) {
 /// A made-up screenshot, to show what a pattern makes of it.
 fn example() -> names::Shot {
     names::Shot { taken: Local::now(), app: "Firefox".into(), title: "Invoice 2026".into(), width: 1920, height: 1080 }
+}
+
+/// What a pattern without subfolders makes of the example.
+fn made_of(name: &str, preset: &Preset) -> String {
+    format::path(&names::path(name, Path::new(""), &example(), &preset.name))
 }
 
 /// Where the next screenshot would go, from the name of the preset's folder on.
@@ -118,6 +152,7 @@ pub fn poll(s: &mut App) -> bool {
     if s.presets.typed_of != Some(preset.id) {
         let preset = preset.clone();
         (s.presets.typed_of, s.presets.all_fields) = (Some(preset.id), false);
+        s.presets.custom = names::ready(&preset.pattern).is_none();
         (s.presets.name, s.presets.pattern) = (TextEdit::new(preset.name), TextEdit::new(preset.pattern));
         return true;
     }
@@ -179,6 +214,61 @@ mod tests {
         assert_eq!(preset.pattern, "{year}/{app}");
         let preview = preview(&s, preset);
         assert!(preview.starts_with("Broshot\\") && preview.ends_with("\\Firefox.png"), "{preview}");
+    }
+
+    #[test]
+    fn opening_and_closing_the_dialog_changes_no_pattern() {
+        for pattern in
+            [names::DEFAULT, "{title}", "{year}\\{title}", " {app} ", "{date}/{app}_{time}", "{nonsense}", ""]
+        {
+            let mut s = fake::app();
+            s.settings.presets[0].pattern = pattern.into();
+            let before = s.settings.clone();
+            s.presets.editing = Some(1);
+            let mut rt = fake::window(s);
+            rt.frame(0.5);
+            poll(&mut rt.state);
+            assert_eq!(rt.state.presets.custom, names::ready(pattern).is_none(), "{pattern:?}");
+            rt.click("preset-done");
+            rt.frame(0.5);
+            assert_eq!(rt.state.presets.editing, None);
+            assert_eq!(rt.state.settings, before, "{pattern:?}");
+        }
+    }
+
+    #[test]
+    fn a_ready_name_keeps_ready_subfolders_and_custom_begins_as_what_there_was() {
+        let mut s = editing(1);
+        let now = |s: &App| open(s).unwrap().pattern.clone();
+        use_name(&mut s, "{title}");
+        assert_eq!(now(&s), "{year}/{month}/{title}");
+        use_folders(&mut s, "");
+        assert_eq!(now(&s), "{title}");
+        use_folders(&mut s, "{year}/");
+        use_name(&mut s, CUSTOM);
+        poll(&mut s);
+        assert_eq!((now(&s).as_str(), s.presets.custom), ("{year}/{title}", true), "it stays until something is typed");
+        s.presets.pattern = TextEdit::new("{app}/{title}");
+        poll(&mut s);
+        assert_eq!(now(&s), "{app}/{title}");
+        use_name(&mut s, "{date}_{time}");
+        assert_eq!((now(&s).as_str(), s.presets.custom), ("{date}_{time}", false), "its folders were no ready ones");
+    }
+
+    #[test]
+    fn a_name_is_picked_from_the_list_in_the_dialog() {
+        let mut s = fake::app();
+        s.presets.editing = Some(1);
+        poll(&mut s);
+        let mut rt = fake::window(s);
+        rt.frame(0.5);
+        rt.click_by_role("combobox", "File name");
+        rt.frame(0.5);
+        rt.click("file-name-option-{title}");
+        rt.frame(0.5);
+        assert_eq!(rt.state.settings.presets[0].pattern, "{year}/{month}/{title}");
+        rt.click_by_role("radio", "None");
+        assert_eq!(rt.state.settings.presets[0].pattern, "{title}");
     }
 
     #[test]
