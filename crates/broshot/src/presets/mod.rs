@@ -131,6 +131,11 @@ pub fn goes(s: &App) -> Goes {
     }
 }
 
+/// Turns saving on or off. Off, a screenshot is only on the clipboard or in the editor.
+pub fn flip_saving(s: &mut App) {
+    s.settings.capture.after.save = !s.settings.capture.after.save;
+}
+
 /// Makes a new one, like the one that's picked, and opens its dialog; gives its id.
 pub fn add(s: &mut App) -> u32 {
     let like = s.settings.picked().clone();

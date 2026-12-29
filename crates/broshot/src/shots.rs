@@ -21,7 +21,7 @@ use crate::clipboard;
 use crate::pictures::{self, Source};
 use crate::system::card::{self, Card, Says};
 use crate::system::chooser::{self, Chooser};
-use crate::{config, editor, hotkeys, library};
+use crate::{config, editor, folders, hotkeys, library};
 
 // ── Constants ─────────────────────────────
 /// Nothing but what's added to it.
@@ -102,7 +102,10 @@ fn keep(s: &mut App, shot: Shot, preset: Option<Preset>, after: After) {
         let _way = way;
         // First, as it's what the user may paste already.
         let copied = after.copy.then(|| clipboard::copy(Some(&own.picture), None));
-        let saved = preset.map(|preset| save::save(&own.picture, &preset, &own.about, &config::safe(&dir)));
+        let saved = preset.map(|preset| {
+            folders::make_usual(&preset.folder);
+            save::save(&own.picture, &preset, &own.about, &config::safe(&dir))
+        });
         let mut small = None;
         if let Some(Ok(saved)) = &saved {
             let add = |mut catalog| shelf::add(&mut catalog, &saved.path, &own.about, reads, &rules);

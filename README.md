@@ -27,14 +27,14 @@ There's no release yet. To build the installer:
 
 ## Use
 
-1. Choose a folder for your screenshots at the first start. **Settings** changes it later; the library goes on showing the
-   one before.
+1. At the first start, choose a folder for your screenshots, or **Don't save them** to only have them on the clipboard.
+   **Settings** changes it later; the library goes on showing the folder before.
 2. Press a hotkey: Print Screen for an area, with Alt for a window, with Ctrl for the full screen, with Shift for the last
    area. In **Settings**, click a hotkey and press the new keys, or choose **Add another**. If another app has them, such
    as Greenshot, Broshot says so and offers free ones.
 3. In the selection, drag with the mouse, fine-tune with the arrow keys, and cancel with Escape.
-4. A small card says where the picture went. On the **Capture** page, **Save to** says where the next one goes, and **Then
-   also** what else happens: copy the picture, copy its text, or open the editor.
+4. A small card says where the picture went. On the **Capture** page, tick what happens to the next one: **Save to** a
+   place, **Add to clipboard**, **Add its text to clipboard**, or **Open in the editor**.
 
 **Places to save** each have a file name, a file type (PNG, JPG or WebP) with its quality, and a folder of their own if you
 like. Pick one under **Save to**, or **Ask each time**; the pencil changes it. Names and subfolders are picked

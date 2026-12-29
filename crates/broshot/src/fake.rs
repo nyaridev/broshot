@@ -54,6 +54,10 @@ pub const SCENES: &[Scene] = &[
         s.settings.capture.after = After { save: false, copy: false, copy_text: false, edit: false, choose: false };
         s.settings.mirage.on = false;
     }),
+    ("capture-not-saved-dark", |s| {
+        *s = dark(app());
+        s.settings.capture.after.save = false;
+    }),
     ("first-run", |s| *s = first_run()),
     ("first-run-dark", |s| *s = dark(first_run())),
     ("first-run-asking", |s| {

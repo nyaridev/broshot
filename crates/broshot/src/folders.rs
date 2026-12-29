@@ -1,5 +1,5 @@
 //! Folders: the screenshots folder, asked for at the first run and changed in Settings; picking any folder in Windows'
-//! picker, and opening one. Nothing is written into a folder before the user says so.
+//! picker, and opening one. Nothing is written into a folder before the user says so, and none has to be chosen.
 
 // ── Imports ───────────────────────────────
 use std::path::{Path, PathBuf};
@@ -57,6 +57,19 @@ fn try_in(folder: &Path) -> std::io::Result<()> {
     std::fs::remove_file(&file)
 }
 
+/// The folder that's offered.
+fn usual() -> Option<PathBuf> {
+    pictures().map(|pictures| pictures.join(USUAL))
+}
+
+/// Goes on without a folder: screenshots are only added to the clipboard. The offered one is named for when that changes,
+/// and made with the first screenshot that's saved.
+fn save_none(s: &mut App) {
+    let after = &mut s.settings.capture.after;
+    (after.save, after.copy) = (false, true);
+    ready(s, if s.jobs.window().is_some() { usual() } else { None }.unwrap_or_default());
+}
+
 /// Looks at a folder that was picked, then asks about it.
 fn picked(s: &mut App, folder: PathBuf) {
     s.folders.error = None;
@@ -107,6 +120,15 @@ fn yes(s: &mut App) {
 }
 
 // ── Public API ────────────────────────────
+/// Makes the folder that's offered, when that's where a screenshot goes: it was named, but may not be there yet. Any other
+/// that's missing stays so (`save`).
+pub fn make_usual(folder: &Path) {
+    if usual().is_some_and(|usual| usual == folder) {
+        // Without it the screenshot goes to the safe folder, and the card says why.
+        let _ = std::fs::create_dir(folder);
+    }
+}
+
 /// Asks for a folder in Windows' picker; `then` gets the one picked.
 pub fn pick(tx: &mut Tx, title: &str, then: impl FnOnce(&mut App, PathBuf) + 'static) {
     let options = FileDialogOptions { title: title.into(), ..FileDialogOptions::default() };
@@ -170,8 +192,7 @@ pub fn question(s: &App, look: &Look, layer: &mut Vec<El>) {
 /// The first-run screen.
 pub fn first_run(s: &App, look: &Look) -> El {
     // A picture shows no folder of this PC.
-    let usual = if s.jobs.window().is_some() { pictures() } else { Some("C:/Users/you/Pictures".into()) };
-    let usual = usual.map(|pictures| pictures.join(USUAL));
+    let usual = if s.jobs.window().is_some() { usual() } else { Some("C:/Users/you/Pictures/Broshot".into()) };
     let own = Button::new("Choose a folder").key("choose-folder").variant(Variant::Primary);
     let own = own.on_press(|_: &mut App, tx: &mut Tx| choose(tx));
     let usual = usual.map(|folder| {
@@ -179,8 +200,11 @@ pub fn first_run(s: &App, look: &Look) -> El {
         let button = Button::new(format!("Use {name}\\{USUAL}")).key("use-folder");
         button.on_press(move |s: &mut App| use_usual(s, folder.clone()))
     });
-    let head = EmptyState::new("Broshot").icon(&icons::CAMERA).text("Choose where your screenshots go.");
-    let head = head.action(|c| [Some(own), usual].into_iter().flatten().map(|button| button.build(c)).collect());
+    let none = Button::new("Don't save them").key("save-none").variant(Variant::Ghost).on_press(save_none);
+    let text = "Save your screenshots in a folder, or only add them to the clipboard. You can change it later.";
+    let head = EmptyState::new("Broshot").icon(&icons::CAMERA).text(text);
+    let buttons = [Some(own), usual, Some(none)].into_iter().flatten();
+    let head = head.action(|c| buttons.map(|button| button.build(c)).collect());
     let column = col().max_w(560.0).gap(px(look, "--iro-space-4")).child(head.build(look));
     center(look, column.children(error(s, look)))
 }
@@ -216,6 +240,19 @@ mod tests {
         rt.frame(0.5);
         assert!(rt.elements().iter().any(|e| e.role == "tab"));
         assert_eq!(rt.state.settings.in_use().folder, PathBuf::from("C:/path/to/Pictures"));
+    }
+
+    #[test]
+    fn no_folder_has_to_be_chosen() {
+        let mut s = fake::app();
+        s.settings.library = Default::default();
+        s.settings.capture.after.copy = false;
+        let mut rt = fake::window(s);
+        rt.click("save-none");
+        rt.frame(0.5);
+        assert!(rt.state.ready() && rt.elements().iter().any(|e| e.role == "tab"));
+        let after = rt.state.settings.capture.after;
+        assert!(!after.save && after.copy, "it's on the clipboard instead");
     }
 
     #[test]

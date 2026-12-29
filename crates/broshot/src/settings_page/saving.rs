@@ -1,4 +1,4 @@
-//! Saving: the screenshots folder, and the places to save: the presets.
+//! Saving: whether screenshots are saved, the screenshots folder, and the places to save: the presets.
 
 // ── Imports ───────────────────────────────
 use iro_ui::rune::{El, Tx, col, row};
@@ -6,7 +6,7 @@ use iro_ui::style::Look;
 use iro_ui::{Badge, BadgeTone, Button, IconButton, ListItem, Size, icons};
 
 use crate::app::App;
-use crate::parts::rows::{card, under};
+use crate::parts::rows::{card, switch, under};
 use crate::presets::{self, Goes};
 use crate::theme::{px, words};
 use crate::{folders, format, motion};
@@ -26,6 +26,13 @@ fn folder(s: &App, look: &Look) -> El {
     let inside = col().w_full().child(line).child(motion::fold(look, "folder-error", error));
     let about = "Used by every place below without a folder of its own.";
     card(look, "Screenshots folder", Some(about), None, vec![under(look, inside)])
+}
+
+/// Whether screenshots are saved at all, as on the Capture page.
+fn saves(s: &App, look: &Look) -> El {
+    let words = ("Save screenshots", "When off, they're only added to the clipboard or opened in the editor.");
+    let saves = switch(look, true, words, s.settings.capture.after.save, presets::flip_saving);
+    card(look, "New screenshots", None, None, vec![saves])
 }
 
 fn places(s: &App, look: &Look) -> El {
@@ -53,5 +60,5 @@ fn places(s: &App, look: &Look) -> El {
 
 // ── Public API ────────────────────────────
 pub fn cards(s: &App, look: &Look) -> Vec<El> {
-    vec![folder(s, look), places(s, look)]
+    vec![saves(s, look), folder(s, look), places(s, look)]
 }
