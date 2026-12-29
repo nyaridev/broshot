@@ -5,10 +5,11 @@
 use std::collections::HashMap;
 
 use iro_ui::headless::{NumberFieldState, SelectState};
-use iro_ui::rune::{El, Key, KeyEvent, Tx};
-use iro_ui::{NumberField, SelectOption, SingleSelect};
+use iro_ui::rune::{El, Key, KeyEvent, Tx, el, row, text};
+use iro_ui::{NumberField, SelectOption, SingleSelect, Within};
 
 use crate::app::App;
+use crate::theme::{face, px, words};
 
 // ── Constants ─────────────────────────────
 /// The width of a number's field.
@@ -70,6 +71,17 @@ pub fn number<'a>(
     change: impl Fn(&mut App, u32) + 'static,
 ) -> NumberField<'a> {
     decimal(s, key, label, value.into(), range.map(f64::from), move |s, value| change(s, value.round() as u32))
+}
+
+/// `field`, a built number field, with `unit` right after its number, where iro-ui has it at the other end by the steppers.
+pub fn with_unit(within: &impl Within, field: El, number: u32, unit: &str) -> El {
+    let digits = [("font-family", "var(--iro-font-mono)"), ("font-size", "var(--iro-text-sm)")];
+    // The number once more, unseen, takes the room it has in the field.
+    let number = text(number.to_string()).font(face(within, &digits)).opacity(0.0);
+    let after = row().absolute(0.0, 0.0).h_frac(1.0).pl(px(within, "--iro-stepper-inset")).items_center();
+    let after = after.gap(px(within, "--iro-space-1") * 1.5).child(number);
+    let after = after.child(words(within, unit, "--iro-text-xs", "--iro-fg-3")).inert().a11y_hidden();
+    el().w(NUMBER).child(field.w_full()).child(after)
 }
 
 /// `field`, a built text field, with `act` on Enter.

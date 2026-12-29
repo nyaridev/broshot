@@ -17,7 +17,7 @@ pub fn cards(s: &App, look: &Look) -> Vec<El> {
         let field = fields::number(s, "delay", "Seconds to wait", now.delay, [0, LONGEST_DELAY], |s, delay| {
             s.settings.capture.delay = delay;
         });
-        field.unit("s").build(c).w(fields::NUMBER)
+        fields::with_unit(c, field.build(c), now.delay, "s")
     });
     let delay = delay.description("Time to open a menu before the screenshot is taken.").build(look);
     let pointer = switch(look, false, ("Show the mouse pointer", "Draws it where it was."), now.pointer, |s| {
