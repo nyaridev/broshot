@@ -50,7 +50,7 @@ fn way(s: &App, look: &Look, kind: Kind) -> El {
         Face { radius, fill: "var(--iro-accent)", over, edge: None }
     } else {
         let over = "var(--iro-field-hover)";
-        Face { radius, fill: "var(--iro-surface-2)", over, edge: Some("--iro-edge") }
+        Face { radius, fill: "var(--iro-surface-2)", over, edge: Some("--iro-line-strong") }
     };
     let label = format!("{}: {about}", kind.name());
     press::button(look, format!("take-{}", kind.word()), label, face, inside, move |s, tx| app::take(s, kind, tx))

@@ -1,7 +1,7 @@
-//! Sheet: the app's own rules over iro-ui's clean style, mixed from its tokens only. Clean leaves a control's edge to a
-//! hairline, which on a dark page makes a field, a choice and the page one black. Here whatever can be pressed or typed in
-//! has an edge of at least 3:1 and a fill of its own, a dialog lies clearly over the page, and the picked choice has the
-//! accent.
+//! Sheet: rules over iro-ui's clean style for the dialog that changes a preset, mixed from its tokens only. That form is
+//! full of fields and choices, which clean leaves nearly one color with the dialog and the page. In it whatever can be
+//! pressed or typed in has an edge of at least 3:1 and a fill of its own, and the picked choice has the accent. Everything
+//! else in the app is plain clean.
 
 // ── Imports ───────────────────────────────
 use iro_ui::style::Ps;
@@ -26,7 +26,7 @@ macro_rules! rule {
 const OFF: K = K::Not(&[Co { names: &[], conds: &[K::Attr("data-checked", None)], pseudo: None }]);
 
 // ── The rules ─────────────────────────────
-/// The app's rules, for `Settings::sheet`.
+/// The dialog's rules, for `Settings::sheet`.
 pub const SHEET: Sheet = Sheet(&[(Layer::Unlayered, RULES)]);
 
 static RULES: &[Rule] = &[

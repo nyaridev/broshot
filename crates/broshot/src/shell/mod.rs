@@ -126,7 +126,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         window.child(motion::page(&look, "first-run", folders::first_run(s, &look)))
     };
 
-    presets::dialog(s, &look, &mut layer);
+    presets::dialog(s, &theme::preset_look(s.settings.look.theme, cx), &mut layer);
     folders::question(s, &look, &mut layer);
     library::question(s, &look, &mut layer);
     leaving::dialog(s, &look, &mut layer);

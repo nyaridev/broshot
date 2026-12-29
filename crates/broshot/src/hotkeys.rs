@@ -108,7 +108,7 @@ fn hotkey(s: &App, look: &Look, kind: Kind, at: usize) -> El {
     let inside = motion::swap(look, if waits { "waits" } else { "keys" }, inside);
     let height = px(look, "--iro-control-md");
     let shape = row().h(height).min_w(LEAST).px(px(look, "--iro-space-3")).items_center().justify_center();
-    let edge = Some(if waits { "--iro-focus" } else { "--iro-edge" });
+    let edge = Some(if waits { "--iro-focus" } else { "--iro-line-strong" });
     let face = Face { radius: height / 2.0, fill: "var(--iro-field)", over: "var(--iro-field-hover)", edge };
     let label = format!("{}: {name}. Change it", kind.name());
     press::button(look, key(kind, at), label, face, shape.child(inside), move |s, _| listen(s, kind, at))

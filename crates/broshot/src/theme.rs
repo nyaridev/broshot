@@ -10,6 +10,7 @@ use broshot_core::text::Fonts;
 use iro_ui::paint::{Looks, font, ink};
 use iro_ui::rune::text::decode_woff2;
 use iro_ui::rune::{Color, Cx, El, TextStyle, text};
+use iro_ui::style::sheet::Sheet;
 use iro_ui::style::{Env, Look};
 use iro_ui::{Computed, Node, Settings, Style, Within};
 
@@ -29,22 +30,31 @@ pub fn mark() -> Color {
 
 /// A window's look, light or dark as Settings says, or as the system does.
 pub fn look<S>(theme: Theme, cx: &mut Cx<S>) -> Rc<Look> {
+    let look = with(Sheet::default(), theme, cx);
+    cx.help_look(iro_ui::help_look(&*look));
+    look
+}
+
+/// The look inside the dialog that changes a preset, and nowhere else: the same with `sheet::SHEET` over it.
+pub fn preset_look<S>(theme: Theme, cx: &mut Cx<S>) -> Rc<Look> {
+    with(SHEET, theme, cx)
+}
+
+fn with<S>(sheet: Sheet, theme: Theme, cx: &mut Cx<S>) -> Rc<Look> {
     let dark = match theme {
         Theme::System => cx.system_dark(),
         Theme::Light => false,
         Theme::Dark => true,
     };
-    let look = iro_ui::look(
+    iro_ui::look(
         Style::Clean,
         &Settings {
             theme: Some(if dark { "dark" } else { "light" }.into()),
-            sheet: SHEET,
+            sheet,
             env: Env { reduced_motion: cx.is_reduced_motion(), ..Env::default() },
             ..Settings::default()
         },
-    );
-    cx.help_look(iro_ui::help_look(&*look));
-    look
+    )
 }
 
 /// A token's length in points: `px(c, "--iro-space-2")`.
