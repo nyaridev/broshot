@@ -1,5 +1,5 @@
 //! Motion: how the app's own parts open, close and take each other's place, on the look's timings. With motion reduced in
-//! the system they change at once.
+//! the system nothing moves: they only fade.
 
 // ── Imports ───────────────────────────────
 use std::cell::Cell;
@@ -65,6 +65,12 @@ pub fn page(look: &Look, key: impl Into<String>, content: El) -> El {
     let rise = Transition::offset(0.0, 8.0).combined(Transition::opacity());
     let change = Transition::asymmetric(rise, Transition::none());
     content.transition(change).transition_motion(curve(look, "--iro-dur"), Anim::INSTANT).key(key.into())
+}
+
+/// `inside` in place of what was there under another `key`: it fades in without moving, and the old one is gone at once.
+pub fn swap(look: &Look, key: impl Into<String>, inside: El) -> El {
+    let change = Transition::asymmetric(Transition::opacity(), Transition::none());
+    inside.transition(change).transition_motion(curve(look, "--iro-dur"), Anim::INSTANT).key(key.into())
 }
 
 /// Something that's new in its place fades in there. Typing changes a window at once in Rune, so this plays by itself instead

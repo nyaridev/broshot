@@ -10,7 +10,7 @@ use broshot_core::edit::Mark;
 use broshot_core::library::{self, Library};
 use broshot_core::mirage::{Line, Object, Reading};
 use broshot_core::picture::Format;
-use broshot_core::settings::{self, Preset, Settings, Theme};
+use broshot_core::settings::{self, After, Preset, Settings, Theme};
 use broshot_core::tags::Rule;
 use broshot_core::{Area, Picture, names, save};
 use chrono::{Local, TimeZone};
@@ -20,13 +20,14 @@ use crate::capture::{Kind, Standing};
 use crate::editor::{self, Tool};
 use crate::folders;
 use crate::parts::menu;
+use crate::settings_page::Section;
 use crate::shell::curtain;
 use crate::shots::Shot;
 use crate::update::Step;
 use crate::viewer;
 
 // ── Constants ─────────────────────────────
-const FOLDER: &str = "C:/path/to/Screenshots";
+const FOLDER: &str = "C:/path/to/Pictures/Broshot";
 const SIZE: (u32, u32) = (1280, 800);
 const INK: [u8; 4] = [36, 41, 51, 255];
 const SOFT: [u8; 4] = [110, 118, 132, 255];
@@ -46,6 +47,12 @@ pub const SCENES: &[Scene] = &[
     ("capture", |s| *s = app()),
     ("capture-dark", |s| *s = dark(app())),
     ("capture-taken", |s| *s = with_taken_hotkey()),
+    ("capture-taken-dark", |s| *s = dark(with_taken_hotkey())),
+    ("capture-only-copied", |s| {
+        *s = app();
+        s.settings.capture.after = After { save: false, copy: false, copy_text: false, edit: false, choose: false };
+        s.settings.mirage.on = false;
+    }),
     ("first-run", |s| *s = first_run()),
     ("first-run-dark", |s| *s = dark(first_run())),
     ("first-run-asking", |s| {
@@ -53,7 +60,7 @@ pub const SCENES: &[Scene] = &[
         folders::pretend(s, "C:/path/to/Pictures", true);
     }),
     ("folder-asking", |s| {
-        *s = dark(on(View::Settings));
+        *s = dark(settings_at(Section::Saving));
         folders::pretend(s, "D:/Screenshots", false);
     }),
     ("library", |s| *s = library()),
@@ -106,15 +113,26 @@ pub const SCENES: &[Scene] = &[
     ("preset-dark", |s| *s = dark(editing_preset(3))),
     ("settings", |s| *s = on(View::Settings)),
     ("settings-dark", |s| *s = dark(on(View::Settings))),
-    ("settings-taken", |s| {
-        *s = with_taken_hotkey();
-        s.view = View::Settings;
-    }),
     ("settings-listening", |s| {
         *s = on(View::Settings);
-        s.settings.hotkeys.area.push("ctrl+shift+4".into());
+        s.settings.hotkeys.area.extend(["ctrl+shift+4", "ctrl+shift+printscreen", "f9"].map(String::from));
         s.listening = Some((Kind::Window, 0));
     }),
+    ("settings-taken-dark", |s| {
+        *s = dark(with_taken_hotkey());
+        s.view = View::Settings;
+        s.settings.hotkeys.area.push("ctrl+shift+4".into());
+        s.listening = Some((Kind::Area, 1));
+    }),
+    ("settings-saving", |s| *s = settings_at(Section::Saving)),
+    ("settings-saving-dark", |s| *s = dark(settings_at(Section::Saving))),
+    ("settings-search", |s| *s = settings_at(Section::Search)),
+    ("settings-search-dark", |s| {
+        *s = dark(settings_at(Section::Search));
+        s.settings.library.folders.push("C:/path/to/Old screenshots".into());
+    }),
+    ("settings-app", |s| *s = settings_at(Section::App)),
+    ("settings-app-dark", |s| *s = dark(settings_at(Section::App))),
     ("lost", |s| *s = with_lost()),
     ("update", |s| *s = updating(None)),
     ("update-downloading", |s| *s = dark(updating(Some(Step::Downloading(Some(0.4)))))),
@@ -355,6 +373,12 @@ fn editing_preset(id: u32) -> App {
     let mut s = app();
     s.presets.editing = Some(id);
     crate::presets::poll(&mut s);
+    s
+}
+
+fn settings_at(section: Section) -> App {
+    let mut s = on(View::Settings);
+    s.settings_page.section = section;
     s
 }
 

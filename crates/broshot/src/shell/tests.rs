@@ -77,9 +77,8 @@ fn a_right_click_on_the_header_opens_the_apps_own_menu() {
 fn a_change_in_settings_shows_at_once_and_is_saved_once_it_settled() {
     let mut rt = window(App { view: View::Settings, ..fake::app() });
     rt.poll = Some(crate::app::poll);
-    // Tall enough for every card.
-    rt.set_viewport((1100.0, 2400.0), 1.0);
-    rt.frame(0.1);
+    rt.click_by_role("tab", "App");
+    rt.frame(0.5);
     rt.click_by_role("radio", "Dark");
     rt.frame(0.1);
     assert_eq!(rt.state.settings.look.theme, Theme::Dark);
@@ -92,7 +91,7 @@ fn a_change_in_settings_shows_at_once_and_is_saved_once_it_settled() {
 fn what_is_typed_for_a_preset_is_taken_over() {
     let mut rt = window(fake::app());
     rt.poll = Some(crate::app::poll);
-    rt.click("edit-preset-2");
+    rt.update(|s, _| s.presets.editing = Some(2));
     rt.frame(0.1);
     rt.frame(0.1);
     rt.update(|_, tx| tx.focus("preset-name", true));

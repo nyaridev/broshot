@@ -1,120 +1,128 @@
-//! Settings page: hotkeys, how a screenshot is taken, the screenshots folder, Mirage with the user's own tags, the look,
-//! starting and closing, and About with the app's own updates. How screenshots are saved is in the presets.
+//! Settings page: four named sections, one click away from each other; what people change most is in the first.
 
+mod app;
 mod capture;
-mod library;
-mod mirage;
+mod saving;
+mod search;
 
 // ── Imports ───────────────────────────────
-use std::rc::Rc;
-
-use broshot_core::settings::Theme;
-use iro_ui::rune::{El, col, row};
+use iro_ui::rune::{El, Icon, col, row};
 use iro_ui::style::Look;
-use iro_ui::{Button, Computed, ProgressBar, Segmented, SegmentedOption, SegmentedSize, Size, icons};
+use iro_ui::{Tab, Tabs, icons};
 
 use crate::app::{App, View};
-use crate::hotkeys;
-use crate::parts::rows::{card, setting, switch};
-use crate::preferences::{set, set_look, start_with_system};
 use crate::shell::page;
-use crate::theme::{px, unhovered, words};
-use crate::update::{self, Step};
-
-// ── Constants ─────────────────────────────
-const THEMES: [(&str, Theme); 3] = [("System", Theme::System), ("Light", Theme::Light), ("Dark", Theme::Dark)];
+use crate::theme::px;
+use crate::{hotkeys, motion};
 
 // ── State ─────────────────────────────────
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    #[default]
+    Screenshots,
+    Saving,
+    Search,
+    App,
+}
+
 #[derive(Default)]
 pub struct State {
+    pub section: Section,
     /// The rule being typed.
-    rule: mirage::Typed,
+    rule: search::Typed,
 }
 
-// ── Cards ─────────────────────────────────
-fn look_card(s: &App, look: &Look) -> El {
-    let saved = &s.settings.look;
-    let now = THEMES.iter().find(|(_, theme)| *theme == saved.theme).map_or("", |(name, _)| name);
-    let theme = setting(true, "Theme", |c| {
-        let options = THEMES.map(|(name, _)| SegmentedOption::new(name, name));
-        let pick = |s: &mut App, picked: &str| {
-            if let Some((_, theme)) = THEMES.iter().find(|(name, _)| *name == picked) {
-                s.settings.look.theme = *theme;
-            }
-        };
-        let switch = Segmented::new("theme", &options, now).size(SegmentedSize::Sm).label("Theme").on_pick(pick);
-        let mut switch = switch.build(c);
-        // Its tray, around the options.
-        if let Some(tray) = switch.children.pop() {
-            switch.children.push(unhovered(tray));
+// ── Private helpers ───────────────────────
+impl Section {
+    const ALL: [Section; 4] = [Section::Screenshots, Section::Saving, Section::Search, Section::App];
+
+    fn shown(self) -> (&'static str, &'static Icon) {
+        match self {
+            Section::Screenshots => ("Screenshots", &icons::KEYBOARD),
+            Section::Saving => ("Saving", &icons::FOLDER),
+            Section::Search => ("Search", &icons::SEARCH),
+            Section::App => ("App", &icons::SLIDERS),
         }
-        switch
-    });
-    let words = ("Use Windows' title bar", "Applies after a restart.");
-    let frame = switch(look, false, words, saved.native_frame, |s| {
-        set_look(s, |look| look.native_frame = !look.native_frame);
-    });
-    card(look, &icons::PALETTE, "Look", vec![theme.build(look), frame])
+    }
 }
 
-fn starting_card(s: &App, look: &Look) -> El {
-    let now = &s.settings.preferences;
-    let opens = if now.close_to_tray { "Opens in the tray." } else { "Opens minimized." };
-    let start = switch(look, true, ("Start with Windows", opens), now.start_with_system, |s| {
-        start_with_system(s, !s.settings.preferences.start_with_system);
-    });
-    let keeps = "Closing the window keeps the hotkeys working. Quit from the tray icon's menu.";
-    let close = switch(look, false, ("Close to tray", keeps), now.close_to_tray, |s| {
-        set(s, |preferences| preferences.close_to_tray = !preferences.close_to_tray);
-    });
-    card(look, &icons::APP_WINDOW, "Starting and closing", vec![start, close])
-}
-
-fn about_card(s: &App, look: &Look) -> El {
-    let state = &s.update;
-    let gap = px(look, "--iro-space-2");
-    let buttons = |c: &Rc<Computed>| {
-        if !state.can_update {
-            return row();
-        }
-        let check = Button::new("Check now")
-            .key("check-update")
-            .size(Size::Sm)
-            .icon(&icons::REFRESH)
-            .loading(state.step == Some(Step::Checking))
-            .disabled(state.step.is_some())
-            .on_press(update::check);
-        let install = state.latest.is_some().then(|| update::install_button(s).icon(&icons::ARROW_UP_CIRCLE).build(c));
-        row().gap(gap).child(check.build(c)).children(install)
-    };
-    let line = |_: &Rc<Computed>| {
-        let failed = state.error.is_some() && state.step.is_none();
-        let tone = if failed { "--iro-danger" } else { "--iro-fg-3" };
-        let line = words(look, state.standing(), "--iro-text-xs", tone).wrap().selectable(true);
-        let bar = match state.step {
-            Some(Step::Downloading(done)) => Some(ProgressBar::new(done).label("Downloading the update").build(look)),
-            _ => None,
-        };
-        col().gap(gap).child(line).children(bar.map(|bar| bar.w(px(look, "--iro-space-6") * 10.0)))
-    };
-    let about = setting(true, &format!("Broshot {}", state.current), buttons).description_more(line).build(look);
-    let words = ("Check for updates", "At start and every 6 hours.");
-    let checks = switch(look, false, words, s.settings.preferences.check_for_updates, |s| {
-        set(s, |preferences| preferences.check_for_updates = !preferences.check_for_updates);
-    });
-    card(look, &icons::INFO, "About", vec![about, checks])
+/// Another section opens, at its top.
+fn turn(s: &mut App, section: Section) {
+    if s.settings_page.section != section {
+        s.settings_page.section = section;
+        hotkeys::stop_listening(s);
+        page::forget(s, View::Settings);
+    }
 }
 
 // ── Public API ────────────────────────────
-pub fn view(s: &App, look: &Look) -> El {
-    let cards = vec![
-        hotkeys::card(s, look),
-        capture::view(s, look),
-        library::card(s, look),
-        mirage::card(s, look),
-        look_card(s, look),
-        starting_card(s, look),
-        about_card(s, look),
-    ];
-    page::scrolling(s, look, View::Settings, page::COLUMN, cards)
+/// Opens Settings at `section`.
+pub fn show(s: &mut App, section: Section) {
+    turn(s, section);
+    crate::app::show(s, View::Settings);
+}
+
+pub fn view(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
+    let now = s.settings_page.section;
+    let tabs = Section::ALL.map(Section::shown).map(|(name, icon)| Tab::new(name, name).icon(icon));
+    let tabs = Tabs::new("settings-tabs", &tabs, now.shown().0).label("Settings").on_pick(|s: &mut App, picked| {
+        if let Some(section) = Section::ALL.into_iter().find(|section| section.shown().0 == picked) {
+            turn(s, section);
+        }
+    });
+    let cards = match now {
+        Section::Screenshots => capture::cards(s, look),
+        Section::Saving => saving::cards(s, look),
+        Section::Search => search::cards(s, look),
+        Section::App => app::cards(s, look),
+    };
+    // The sections stay in reach however far down one is.
+    let head = col().w_full().max_w(page::COLUMN).child(tabs.build(look, layer).w_full());
+    let head = row().w_full().justify_center().px(px(look, "--iro-space-4")).child(head);
+    let inside = page::scrolling(s, look, View::Settings, page::COLUMN, px(look, "--iro-space-4"), cards);
+    // With a scroll of its own for each, so none starts where another was left.
+    let inside = motion::page(look, format!("section-{now:?}"), col().w_full().grow(1.0).min_h(0.0).child(inside));
+    col().w_full().grow(1.0).min_h(0.0).child(head).child(inside)
+}
+
+#[cfg(test)]
+mod tests {
+    use iro_ui::rune::Runtime;
+
+    use super::*;
+    use crate::fake;
+
+    #[test]
+    fn a_section_starts_at_its_top_and_the_page_where_it_was_left() {
+        let mut rt = fake::window(App { view: View::Settings, ..fake::app() });
+        rt.poll = Some(crate::app::poll);
+        rt.set_viewport(crate::MIN_SIZE, 1.0);
+        let at = |rt: &Runtime<App>| rt.state.scrolled.borrow().get(&View::Settings).copied().unwrap_or_default();
+        let wait = |rt: &mut Runtime<App>| (0..5).for_each(|_| _ = rt.frame(0.2));
+        wait(&mut rt);
+        rt.update(|_, tx| tx.scroll_to_instant("page-Settings", 0.0, 120.0));
+        wait(&mut rt);
+        assert_eq!(at(&rt), 120.0);
+        for page in ["Library", "Capture"] {
+            rt.click_by_role("tab", page);
+            wait(&mut rt);
+        }
+        rt.click("open-settings");
+        wait(&mut rt);
+        assert_eq!(at(&rt), 120.0, "as it was left");
+        rt.click_by_role("tab", "Saving");
+        wait(&mut rt);
+        assert_eq!((rt.state.settings_page.section, at(&rt)), (Section::Saving, 0.0));
+        let ([_, y, ..], _) = rt.presented("open-folder").expect("it's drawn");
+        assert!(y > 100.0, "the first card shows: {y}");
+    }
+
+    #[test]
+    fn a_notice_about_hotkeys_leads_to_them() {
+        let mut s = fake::with_taken_hotkey();
+        s.settings_page.section = Section::App;
+        let mut rt = fake::window(s);
+        rt.click("to-hotkeys");
+        assert_eq!((rt.state.view, rt.state.settings_page.section), (View::Settings, Section::Screenshots));
+    }
 }

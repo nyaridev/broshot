@@ -21,7 +21,7 @@ pub const TOKENS: [(&str, &str); 13] = [
     ("title", "The window's title"),
     ("width", "In pixels"),
     ("height", "In pixels"),
-    ("preset", "The preset's name"),
+    ("preset", "The name at the top"),
 ];
 /// The pattern a new preset has.
 pub const DEFAULT: &str = "{year}/{month}/{app}_{date}_{time}";

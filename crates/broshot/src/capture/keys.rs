@@ -70,6 +70,9 @@ const NAMED: [(&str, u32); 26] = [
 const ESCAPE: u32 = 0x1B;
 const BACKSPACE: u32 = 0x08;
 const PRINT_SCREEN: u32 = 0x2C;
+const TAB: u32 = 0x09;
+const ENTER: u32 = 0x0D;
+const SPACE: u32 = 0x20;
 /// The number a key is tried under, away from the captures' own.
 const TRY: i32 = 100;
 /// Apps that take Print Screen, by program.
@@ -283,7 +286,7 @@ thread_local! {
     static TELL: RefCell<Option<Tell>> = const { RefCell::new(None) };
 }
 
-/// Hears the keys while it lives. They reach nobody else meanwhile.
+/// Hears the keys while it lives. All that could be a hotkey reach nobody else meanwhile.
 pub struct Listener(HHOOK);
 
 /// Never in a test, where it would be the keyboard someone works at meanwhile.
@@ -325,6 +328,12 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         // Ctrl and the others go on, or Windows would think they're still held; so does a key that can't be used.
         let Some(heard) = meaning(key, &held) else { return CallNextHookEx(null_mut(), code, wparam, lparam) };
         let usable = !matches!(&heard, Heard::Keys(hotkey) if numbers(hotkey).is_none());
+        // They can't be hotkeys and get around the window: to "Add another", say. Held since before, as the key that made
+        // this listen may be, they'd press again and again.
+        let press = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        if !usable && matches!(key, TAB | ENTER | SPACE) && !(press && is_down(key as u16)) {
+            return CallNextHookEx(null_mut(), code, wparam, lparam);
+        }
         if usable && counts(key, wparam as u32) {
             TELL.with_borrow(|tell| tell.iter().for_each(|tell| tell(heard.clone())));
         }
@@ -431,7 +440,8 @@ mod tests {
             unsafe { hook(HC_ACTION as i32, message as WPARAM, at) }
         };
         assert_eq!(send(PRINT_SCREEN, WM_KEYUP), 1, "nobody else gets it");
-        send(0x41, WM_KEYDOWN);
+        assert_eq!(send(0x41, WM_KEYDOWN), 1, "nor this one, which can't be a hotkey");
+        assert_eq!(send(TAB, WM_KEYDOWN), 0, "it moves on to the buttons");
         send(0x78, WM_KEYDOWN);
         send(0x78, WM_KEYUP);
         send(BACKSPACE, WM_KEYDOWN);

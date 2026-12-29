@@ -27,11 +27,11 @@ fn key(view: View) -> String {
 }
 
 // ── Public API ────────────────────────────
-/// The page of `view`, scrolling, its `parts` under each other and at most `widest`.
-pub fn scrolling(s: &App, look: &Look, view: View, widest: f32, parts: Vec<El>) -> El {
-    let gap = px(look, "--iro-space-4");
+/// The page of `view`, scrolling, its `parts` under each other, `gap` apart and at most `widest`.
+pub fn scrolling(s: &App, look: &Look, view: View, widest: f32, gap: f32, parts: Vec<El>) -> El {
+    let edge = px(look, "--iro-space-4");
     let column =
-        col().w_full().max_w(widest + gap * 2.0).px(gap).pt(px(look, "--iro-space-2")).pb(px(look, "--iro-space-6"));
+        col().w_full().max_w(widest + edge * 2.0).px(edge).pt(px(look, "--iro-space-3")).pb(px(look, "--iro-space-6"));
     scroller(s, view).items_center().child(column.gap(gap).children(parts))
 }
 
@@ -45,6 +45,11 @@ pub fn scroller(s: &App, view: View) -> El {
         .scroll(ScrollSpec::default())
         .on_scroll_offset(move |at| _ = scrolled.borrow_mut().insert(view, at.offset[1]))
         .key(key(view))
+}
+
+/// Another section took the page's place, and starts at its top.
+pub fn forget(s: &App, view: View) {
+    s.scrolled.borrow_mut().remove(&view);
 }
 
 /// Another list took the page's place: it starts at its top.

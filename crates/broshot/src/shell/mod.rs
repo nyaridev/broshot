@@ -78,9 +78,9 @@ fn page(s: &App, look: &Rc<Look>, layer: &mut Vec<El>) -> (String, El) {
         return ("viewer".into(), viewer);
     }
     let page = match s.view {
-        View::Capture => capture_page::view(s, look),
+        View::Capture => capture_page::view(s, look, layer),
         View::Library => library::view(s, look, layer),
-        View::Settings => settings_page::view(s, look),
+        View::Settings => settings_page::view(s, look, layer),
     };
     (format!("view-{:?}", s.view), page)
 }

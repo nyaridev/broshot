@@ -106,6 +106,27 @@ pub fn title(within: &impl Within, s: impl Into<String>) -> El {
     text(s.into()).font(font).color(color(within, "--iro-fg"))
 }
 
+/// The name of a part of a page, the first thing read in it.
+pub fn heading(within: &impl Within, s: impl Into<String>) -> El {
+    let font = face(within, &[("font-size", "var(--iro-text-lg)"), ("font-weight", "600")]);
+    text(s.into()).font(font).color(color(within, "--iro-fg")).role("heading")
+}
+
+/// Words that explain, under what they're about.
+pub fn hint(within: &impl Within, s: impl Into<String>) -> El {
+    words(within, s, "--iro-text-sm", "--iro-fg-2").wrap()
+}
+
+/// A color in CSS, mixed by the style engine, for a state that iro-ui draws the same way.
+pub fn mixed(within: &impl Within, css: &str) -> Color {
+    ink(&part(within, "div", &[("background-color", css)]).rest, "background-color")
+}
+
+/// A part whose words and icons have the color of the token `tone`.
+pub fn toned(within: &impl Within, tone: &str) -> Rc<Computed> {
+    part(within, "span", &[("color", &format!("var({tone})"))]).rest
+}
+
 /// A color as a picture has it: red, green, blue and how solid it is.
 pub fn bytes(color: Color) -> [u8; 4] {
     let [r, g, b, _] = color.alpha(1.0).premul_srgb(1.0);

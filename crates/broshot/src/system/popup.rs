@@ -1,5 +1,5 @@
 //! Popup: a menu in a small window of its own at the pointer, in the app's own look: the tray icon's, and the one that asks
-//! for a preset. It takes the keys while it's open, and a click anywhere else closes it.
+//! where to save. It takes the keys while it's open, and a click anywhere else closes it.
 
 // ── Imports ───────────────────────────────
 use iro_ui::paint::{Looks, decorate, font, ink};
@@ -10,6 +10,9 @@ use iro_ui::rune::{
 use iro_ui::style::Look;
 use iro_ui::{Glyph, Node, headless};
 
+use crate::capture::Kind;
+use crate::parts::kinds;
+
 // ── Constants ─────────────────────────────
 /// The clear room around the menu, for its shadow.
 pub const ROOM: f32 = 24.0;
@@ -18,25 +21,43 @@ pub const ROOM: f32 = 24.0;
 /// A row, or a line between two groups.
 pub enum Row {
     Act(&'static Icon, String),
+    /// One that takes a screenshot.
+    Take(Kind),
     Line,
+}
+
+impl Row {
+    /// What it says; nothing for a line.
+    pub fn label(&self) -> &str {
+        match self {
+            Row::Act(_, label) => label,
+            Row::Take(kind) => kind.name(),
+            Row::Line => "",
+        }
+    }
 }
 
 // ── Private helpers ───────────────────────
 /// One row as iro-ui's Menu draws it.
 fn draw(list: &Looks, row_of: &Row) -> El {
-    let Row::Act(icon, label) = row_of else {
+    if matches!(row_of, Row::Line) {
         return decorate(col(), &list.part(Node::new(&["div", "iro-popup-separator"])));
-    };
+    }
     let node = |lit| Node::new(&["div", "iro-option"]).flag("data-highlighted", lit);
     let look = list.part(node(false));
     let lead = look.part(Node::new(&["span", "iro-option-slot", "iro-option-lead"]));
     let words = look.part(Node::new(&["span", "iro-option-label"]));
+    let icon = match row_of {
+        Row::Act(icon, _) => Glyph::new(icon).size(16.0).build(&lead.rest),
+        Row::Take(kind) => kinds::glyph(&lead.rest, *kind, 16.0),
+        Row::Line => col(),
+    };
     decorate(row(), &look)
         .focus_highlight(ink(&list.part(node(true)).rest, "background-color"))
-        .child(decorate(row(), &lead).child(Glyph::new(icon).size(16.0).build(&lead.rest)))
+        .child(decorate(row(), &lead).child(icon))
         .child(
             decorate(row(), &words)
-                .child(text(label.as_str()).font(font(&words.rest)).color(ink(&words.rest, "color"))),
+                .child(text(row_of.label()).font(font(&words.rest)).color(ink(&words.rest, "color"))),
         )
 }
 
@@ -56,10 +77,7 @@ pub fn menu<S: 'static>(
     let items: Vec<_> = rows
         .iter()
         .enumerate()
-        .map(|(i, row)| match row {
-            Row::Act(_, label) => headless::MenuItem::new(i.to_string(), label.as_str()),
-            Row::Line => headless::MenuItem::new(i.to_string(), "").disabled(true),
-        })
+        .map(|(i, row)| headless::MenuItem::new(i.to_string(), row.label()).disabled(matches!(row, Row::Line)))
         .collect();
     let menu = headless::Menu::new(list_key)
         .label(label)

@@ -68,8 +68,8 @@ fn choose(c: &mut Chooser, index: usize) {
 fn view(c: &Chooser, cx: &mut Cx<Chooser>) -> El {
     let look = theme::look(c.theme, cx);
     let presets = c.presets.iter().map(|(_, name)| Row::Act(&icons::FOLDER, name.clone()));
-    let rows = presets.chain([Row::Line, Row::Act(&icons::TRASH, "Don't save".into())]).collect();
-    popup::menu(&look, LIST, "Save with", rows, choose)
+    let rows = presets.chain([Row::Line, Row::Act(&icons::BAN, "Don't save".into())]).collect();
+    popup::menu(&look, LIST, "Save to", rows, choose)
 }
 
 fn key(c: &mut Chooser, event: &KeyEvent, _: &mut Tx) -> bool {

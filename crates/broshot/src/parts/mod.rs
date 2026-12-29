@@ -3,6 +3,7 @@
 pub mod fields;
 pub mod kinds;
 pub mod menu;
+pub mod press;
 pub mod room;
 pub mod rows;
 pub mod tile;

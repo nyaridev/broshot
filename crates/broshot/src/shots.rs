@@ -202,12 +202,13 @@ pub fn heard(s: &mut App, event: Event, tx: &mut Tx) {
             card::show(s, Says::warning("No screenshot was taken", why));
             come_back(s);
         }
+        // What Windows and the listener say is no click, and Rune would show it at once.
         Event::Hotkeys(standing) => {
-            tx.instant();
+            tx.animated();
             s.standing = Some(standing);
         }
         Event::Heard(keys) => {
-            tx.instant();
+            tx.animated();
             hotkeys::heard(s, keys);
         }
     }

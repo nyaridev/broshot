@@ -3,29 +3,22 @@
 // ── Imports ───────────────────────────────
 use std::rc::Rc;
 
-use iro_ui::rune::{El, Icon, col, el, row};
+use iro_ui::rune::{El, col, row};
 use iro_ui::style::Look;
-use iro_ui::{Computed, ListItem, Panel, SectionTitle, Switch};
+use iro_ui::{Computed, ListItem, Panel, Switch};
 
 use crate::app::App;
-use crate::theme::{px, unhovered};
+use crate::theme::{heading, hint, px, unhovered};
 
-/// A card with its title and its rows.
-pub fn card(look: &Look, icon: &'static Icon, title: &str, rows: Vec<El>) -> El {
-    card_with(look, icon, title, None, rows)
-}
-
-/// The same with a button at the end of the title's line.
-pub fn card_with(look: &Look, icon: &'static Icon, title: &str, action: Option<El>, rows: Vec<El>) -> El {
+/// A card: its title, which is what the eye finds first, a line on what it's for, a button for all of it, and its rows.
+pub fn card(look: &Look, title: &str, line: Option<&str>, action: Option<El>, rows: Vec<El>) -> El {
     let space = px(look, "--iro-space-3");
-    // Wider by the rows' own inset, so names start with the title's icon and controls end where the card does.
-    let list = col().mx(-space).mb(-space).children(rows);
-    let title = SectionTitle::new(title).icon(icon).build(look);
-    let title = match action {
-        Some(action) => row().w_full().items_center().child(title).child(el().grow(1.0)).child(action),
-        None => title,
-    };
-    let inside = col().w_full().gap(px(look, "--iro-space-1")).items_stretch().child(title).child(list);
+    let about = line.map(|line| hint(look, line));
+    let names = col().grow(1.0).min_w(0.0).gap(2.0).child(heading(look, title)).children(about);
+    let head = row().w_full().gap(space).items_center().child(names).children(action);
+    // Wider by the rows' own inset, so names start with the title and controls end where the card does.
+    let rows = col().mx(-space).mb(-space).children(rows);
+    let inside = col().w_full().gap(px(look, "--iro-space-2")).items_stretch().child(head).child(rows);
     unhovered(Panel::new().build(look, |_| inside).w_full())
 }
 
@@ -40,4 +33,10 @@ pub fn switch(look: &Look, first: bool, (label, hint): (&str, &str), on: bool, f
     let name = label.to_string();
     let control = move |c: &Rc<Computed>| Switch::new(on).key(name.clone()).aria_label(name).on_toggle(flip).build(c);
     setting(first, label, control).description(hint).build(look)
+}
+
+/// Something under a card's rows that isn't one: words, or a line of buttons.
+pub fn under(look: &Look, inside: El) -> El {
+    let space = px(look, "--iro-space-3");
+    row().w_full().flex_wrap().gap(px(look, "--iro-space-2")).items_center().px(space).pb(space).child(inside)
 }

@@ -9,7 +9,6 @@ use iro_ui::rune::{self, AppHandle, Cx, El, Key, KeyEvent, OverlayHandle, Tx};
 use super::popup::{self, Row};
 use crate::app::{self, App};
 use crate::capture::Kind;
-use crate::parts::kinds::icon_of;
 use crate::system::pick::Pick;
 use crate::theme;
 
@@ -39,7 +38,7 @@ type Scene = (&'static str, fn(&mut TrayMenu));
 /// The rows, and what each does; a line does nothing.
 fn rows() -> [(Row, Option<Pick>); 11] {
     let act = |icon, name: &str, pick| (Row::Act(icon, name.into()), Some(pick));
-    let take = |kind: Kind| act(icon_of(kind), kind.name(), Pick::Take(kind));
+    let take = |kind: Kind| (Row::Take(kind), Some(Pick::Take(kind)));
     let [area, window, screen, again] = Kind::ALL.map(take);
     [
         area,
@@ -126,8 +125,8 @@ mod tests {
         let mut rt = Runtime::new(TrayMenu::default(), view, (300.0, 480.0), Env::new(false, 1.0));
         rt.frame(0.0);
         for row in rows() {
-            if let (Row::Act(_, label), _) = row {
-                rt.click_by_role("menuitem", &label);
+            if !matches!(row.0, Row::Line) {
+                rt.click_by_role("menuitem", row.0.label());
             }
         }
     }

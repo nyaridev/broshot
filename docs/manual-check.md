@@ -11,7 +11,7 @@ installer. Run it before a release, and after a change to the part it covers. `s
       both, and a selection across two monitors has no seam.
 - [ ] "Window" follows the window under the pointer, and leaves out its shadow.
 - [ ] The full screen is the one with the pointer. The last area is the same area again.
-- [ ] With "Include the mouse pointer" the pointer is there, at the right place and size.
+- [ ] With "Show the mouse pointer" the pointer is there, at the right place and size.
 - [ ] After a delay of 5 seconds an open menu is on the picture.
 - [ ] From the Capture page the window is out of the way in time, and comes back.
 - [ ] **HDR on:** colors are as on the screen, not washed out.
@@ -25,18 +25,20 @@ installer. Run it before a release, and after a change to the part it covers. `s
       works.
 - [ ] Settings hears Print Screen, alone and with Ctrl, Alt and Shift, and nothing else reacts to it meanwhile. Windows
       only tells that it was let go, so the tests make that up. Both hotkeys of a capture that has two work.
+- [ ] While a hotkey waits, Tab and Enter reach "Clear" and "Add another". Enter held down on a hotkey opens it once.
 
 ## After a screenshot
 
 - [ ] The picture pastes into a chat, a browser, Paint and Word. The text pastes into Notepad.
 - [ ] The card shows at the bottom right of the monitor with the pointer, takes no focus from what's typed in, stays under
       the pointer, and each of its buttons works.
-- [ ] "Ask for a preset" opens at the pointer. A click elsewhere saves with the usual preset.
-- [ ] A preset on a USB drive that's out: the screenshot is in the safe folder and the card says why.
+- [ ] With "Ask each time" a menu opens at the pointer. A click elsewhere saves in the place that was picked last.
+- [ ] A place on a USB drive that's out: the screenshot is in the safe folder and the card says why.
 
 ## The window
 
-- [ ] It spreads out from its middle as it opens and draws back as it closes or minimizes. Pages fade; nothing slides in.
+- [ ] It spreads out from its middle as it opens and draws back as it closes or minimizes. Pages and the
+      sections of Settings fade; nothing slides in. With animations off in Windows, things only fade.
 - [ ] Every edge and corner resizes it smoothly, over a full library too. The header drags, snaps and maximizes it.
 - [ ] A right click on the header, a screenshot, a field and selected text each opens the app's own menu.
 - [ ] Text on a picture can be selected with the mouse and copied, and the marked letters are the ones under it.

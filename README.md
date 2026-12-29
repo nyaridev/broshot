@@ -30,21 +30,21 @@ There's no release yet. To build the installer:
 1. Choose a folder for your screenshots at the first start. **Settings** changes it later; the library goes on showing the
    one before.
 2. Press a hotkey: Print Screen for an area, with Alt for a window, with Ctrl for the full screen, with Shift for the last
-   area. In **Settings**, click a hotkey and press the new keys; the plus adds one more. If another app has them, such as
-   Greenshot, Broshot says so and offers free ones.
+   area. In **Settings**, click a hotkey and press the new keys, or choose **Add another**. If another app has them, such
+   as Greenshot, Broshot says so and offers free ones.
 3. In the selection, drag with the mouse, fine-tune with the arrow keys, and cancel with Escape.
-4. A small card says where the picture went. On the **Capture** page you choose what happens then: save, copy the picture,
-   copy its text, open the editor, or ask for a preset.
+4. A small card says where the picture went. On the **Capture** page, **Save to** says where the next one goes, and **Then
+   also** what else happens: copy the picture, copy its text, or open the editor.
 
-**Presets** hold a file name, a format (PNG, JPG or WebP) with its quality, and a folder of their own if you like. Click one
-on the **Capture** page to use it, and its pencil to change it. A `/` in the name makes a subfolder.
+**Places to save** each have a file name, a file type (PNG, JPG or WebP) with its quality, and a folder of their own if you
+like. Pick one under **Save to**, or **Ask each time**; the pencil changes it. A `/` in the name makes a subfolder.
 
 **When a folder is missing or full,** the screenshot goes to a safe folder in Broshot's own data, and Broshot says so.
 
 **Reading** is done by [Mirage](https://huggingface.co/Cactus-Compute/mirage), a small model that comes with Broshot.
 It's good at clear text. Polish letters like ł and ó often come out as plain ones: a search finds them anyway, but check
 text you copy. Objects work best on photos; an app's window is mostly "text" to it. You can turn the reading off in
-Settings.
+**Settings**, under **Search**.
 
 **Your files stay ordinary files.** Move, rename or delete them as you like. Only tags you add or remove by hand live in
 Broshot alone.

@@ -1,16 +1,14 @@
-//! Fields: lists to pick from, numbers to type, a link with its button, and choices to switch on and off. The open and
-//! half-typed state of each is kept by its key, so a page only says what they show and what a change does.
+//! Fields: lists to pick from and numbers to type. The open and half-typed state of each is kept by its key, so a page
+//! only says what they show and what a change does.
 
 // ── Imports ───────────────────────────────
 use std::collections::HashMap;
 
 use iro_ui::headless::{NumberFieldState, SelectState};
-use iro_ui::rune::{El, Icon, Key, KeyEvent, Tx, row};
-use iro_ui::style::Look;
-use iro_ui::{Chip, ChipSize, NumberField, SelectOption, SingleSelect, tooltip};
+use iro_ui::rune::{El, Key, KeyEvent, Tx};
+use iro_ui::{NumberField, SelectOption, SingleSelect};
 
 use crate::app::App;
-use crate::theme::px;
 
 // ── Constants ─────────────────────────────
 /// The width of a number's field.
@@ -24,15 +22,6 @@ pub struct State {
     /// What one that was never touched has.
     select: SelectState,
     number: NumberFieldState,
-}
-
-/// One of several choices that are each on or off.
-pub struct Toggle {
-    pub label: &'static str,
-    pub icon: &'static Icon,
-    /// What it is, on hover.
-    pub about: &'static str,
-    pub on: bool,
 }
 
 // ── Public API ────────────────────────────
@@ -93,21 +82,4 @@ pub fn on_enter(field: El, act: impl Fn(&mut App) + 'static) -> El {
         }
         entered
     })
-}
-
-/// The choices beside each other, wrapping; `change` hears the label of the one that was pressed.
-pub fn toggles(
-    look: &Look,
-    key: &str,
-    label: &str,
-    options: impl IntoIterator<Item = Toggle>,
-    change: impl Fn(&mut App, &'static str) + Clone + 'static,
-) -> El {
-    let chips = options.into_iter().map(|option| {
-        let chip = Chip::new(option.label).key(format!("{key}-{}", option.label)).icon(option.icon);
-        let (label, change) = (option.label, change.clone());
-        let chip = chip.size(ChipSize::Sm).selected(option.on).on_press(move |s: &mut App| change(s, label));
-        tooltip(chip.build(look), option.about)
-    });
-    row().flex_wrap().gap(px(look, "--iro-space-2")).role("group").label(label).children(chips)
 }

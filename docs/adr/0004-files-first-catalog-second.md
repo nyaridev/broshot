@@ -16,7 +16,7 @@ rename and delete files with other programs, and may drop Broshot one day.
 - **The app and window title go with the file,** in an NTFS stream called `broshot`. It survives a move or rename on
   NTFS, and is lost on other file systems, in archives and in most uploads.
 - **The catalog** (`library.db`, SQLite) holds what's known of each file. A look through the folders brings it up to date:
-  at the start, whenever the window comes to the front, and on "Look again".
+  at the start, whenever the window comes to the front, and on "Refresh".
 - **Search runs in memory.** The words of all screenshots are loaded once. Accents, case and a small slip in longer words
   are forgiven; those matches come after the exact ones, under "Close matches".
 - **A file that's gone is only marked.** Tags come back with a drive that was unplugged.
