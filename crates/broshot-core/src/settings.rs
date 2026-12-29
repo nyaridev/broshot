@@ -59,7 +59,7 @@ pub struct Settings {
 pub struct Preset {
     pub id: u32,
     pub name: String,
-    /// A folder of its own; without one it saves in the screenshots folder.
+    /// Empty until the first run is over.
     pub folder: PathBuf,
     pub pattern: String,
     pub format: Format,
@@ -131,9 +131,7 @@ pub struct Mirage {
 pub struct Library {
     /// The first-run question about the folder was answered.
     pub ready: bool,
-    /// The screenshots folder: where every preset without a folder of its own saves.
-    pub folder: PathBuf,
-    /// Folders the library shows besides those screenshots go to, such as the one before.
+    /// Folders the library shows besides those of the presets: the ones they had before.
     pub folders: Vec<PathBuf>,
 }
 
@@ -268,6 +266,11 @@ fn read(saved: &Value) -> Settings {
         look: part(saved, "look"),
         preferences: part(saved, "preferences"),
     };
+    // Files from before every preset had a folder of its own.
+    let shared: PathBuf = part(&saved["library"], "folder");
+    for preset in settings.presets.iter_mut().filter(|preset| preset.folder.as_os_str().is_empty()) {
+        preset.folder.clone_from(&shared);
+    }
     settings.repair();
     settings
 }
@@ -294,15 +297,6 @@ impl Settings {
         self.capture.guides.width = self.capture.guides.width.clamp(1, WIDEST_GUIDE);
         let Hotkeys { area, window, screen, again } = &mut self.hotkeys;
         [area, window, screen, again].into_iter().for_each(|keys| keys.truncate(MOST_HOTKEYS));
-        // Files from before there was one screenshots folder: the one captures went to is it.
-        if self.library.folder.as_os_str().is_empty() {
-            self.library.folder = self.picked().folder.clone();
-        }
-        for preset in &mut self.presets {
-            if preset.folder == self.library.folder {
-                preset.folder = PathBuf::new();
-            }
-        }
     }
 
     /// An id no preset has.
@@ -315,24 +309,10 @@ impl Settings {
         self.presets.iter().find(|preset| preset.id == self.preset).unwrap_or(&self.presets[0])
     }
 
-    /// `preset` with the folder it saves in.
-    pub fn placed(&self, preset: &Preset) -> Preset {
-        let own = !preset.folder.as_os_str().is_empty();
-        let folder = if own { &preset.folder } else { &self.library.folder };
-        Preset { folder: folder.clone(), ..preset.clone() }
-    }
-
-    /// The preset captures use, with the folder it saves in.
-    pub fn in_use(&self) -> Preset {
-        self.placed(self.picked())
-    }
-
-    /// Uses another screenshots folder. The library goes on showing the one before, as its screenshots are still there.
-    pub fn move_to(&mut self, folder: PathBuf) {
-        let before = std::mem::replace(&mut self.library.folder, folder);
-        self.library.folders.retain(|other| *other != self.library.folder);
-        self.keep_showing(before);
-        self.repair();
+    /// The first run is over: `folder` is the first preset's.
+    pub fn begin_in(&mut self, folder: PathBuf) {
+        self.presets[0].folder = folder;
+        self.library.ready = true;
     }
 
     /// Adds a folder to those the library shows, unless it's shown already.
@@ -345,7 +325,7 @@ impl Settings {
     /// The folders the library shows, each once, without those inside another.
     pub fn folders(&self) -> Vec<PathBuf> {
         let presets = self.presets.iter().map(|preset| &preset.folder);
-        let all = presets.chain([&self.library.folder]).chain(&self.library.folders);
+        let all = presets.chain(&self.library.folders);
         let mut all: Vec<&PathBuf> = all.filter(|folder| !folder.as_os_str().is_empty()).collect();
         all.sort();
         let mut folders: Vec<PathBuf> = Vec::new();
@@ -423,7 +403,7 @@ mod tests {
         settings.hotkeys.again = Vec::new();
         settings.hotkeys.area.push("ctrl+shift+4".into());
         settings.mirage = Mirage { on: false, rules: vec![Rule { find: "faktura".into(), tag: "invoice".into() }] };
-        settings.library = Library { ready: true, folder: "D:/shots".into(), folders: vec!["D:/old".into()] };
+        settings.library = Library { ready: true, folders: vec!["D:/old".into()] };
         settings.look = Look { theme: Theme::Dark, native_frame: true };
         settings.preferences = Preferences { check_for_updates: false, start_with_system: false, close_to_tray: false };
         save(&dir, &settings).unwrap();
@@ -486,37 +466,33 @@ mod tests {
     }
 
     #[test]
-    fn an_older_file_gets_one_folder_and_lists_of_hotkeys() {
+    fn an_older_file_gets_a_folder_for_each_place_and_lists_of_hotkeys() {
         let settings = read(&json!({
             "presets": [
-                { "id": 1, "name": "A", "folder": "C:/shots" },
+                { "id": 1, "name": "A", "folder": "" },
                 { "id": 2, "name": "B", "folder": "C:/bugs" },
-                { "id": 3, "name": "C", "folder": "C:/shots" },
+                { "id": 3, "name": "C" },
             ],
             "preset": 3,
+            "library": { "ready": true, "folder": "C:/shots", "folders": ["C:/old"] },
             "hotkeys": { "area": "ctrl+r", "window": null, "screen": ["f9", "alt+f9"] },
         }));
         let own: Vec<_> = settings.presets.iter().map(|preset| preset.folder.to_str().unwrap()).collect();
-        assert_eq!((settings.library.folder.to_str(), own), (Some("C:/shots"), vec!["", "C:/bugs", ""]));
-        assert_eq!(settings.in_use().folder, PathBuf::from("C:/shots"));
-        assert_eq!(settings.placed(&settings.presets[1]).folder, PathBuf::from("C:/bugs"));
+        assert_eq!(own, ["C:/shots", "C:/bugs", "C:/shots"]);
+        assert_eq!((settings.library.ready, &settings.library.folders[..]), (true, &["C:/old".into()][..]));
         let Hotkeys { area, window, screen, again } = &settings.hotkeys;
         assert_eq!((area.join(" "), window.len(), screen.join(" ")), ("ctrl+r".into(), 0, "f9 alt+f9".into()));
         assert_eq!(*again, Hotkeys::default().again);
     }
 
     #[test]
-    fn another_screenshots_folder_leaves_the_one_before_in_the_library() {
+    fn the_first_folder_is_the_first_places() {
         let mut settings = Settings::default();
-        settings.move_to("D:/shots".into());
-        assert!(settings.library.folders.is_empty(), "there was none before");
-        settings.move_to("D:/new/place".into());
-        assert_eq!(settings.library.folders, [PathBuf::from("D:/shots")]);
-        // The folder above shows the one before.
-        settings.move_to("D:/new".into());
-        assert_eq!(settings.library.folders, [PathBuf::from("D:/shots")]);
-        settings.move_to("D:/shots".into());
-        assert_eq!(settings.library.folders, [PathBuf::from("D:/new")]);
+        settings.begin_in("D:/shots".into());
+        assert_eq!((settings.picked().folder.to_str(), settings.library.ready), (Some("D:/shots"), true));
+        settings.keep_showing("D:/old".into());
+        settings.keep_showing("D:/shots/2026".into());
+        assert_eq!(settings.library.folders, [PathBuf::from("D:/old")], "the other is in one that's shown");
     }
 
     #[test]

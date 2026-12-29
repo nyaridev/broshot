@@ -1,5 +1,5 @@
-//! Presets: the ways to save, which the window calls places: a folder, a name for the files, and their type. One is picked
-//! on the Capture page; they come, go and change in Settings. What's typed in a preset's dialog counts at once.
+//! Presets: the ways to save, which the window calls places: a folder, a name for the files, and their type. They're
+//! picked, added and changed on the Capture page. What's typed in a preset's dialog counts at once.
 
 mod dialog;
 
@@ -57,10 +57,8 @@ fn change(s: &mut App, change: impl FnOnce(&mut Preset)) {
     }
 }
 
-/// Gives the open preset a folder of its own; the screenshots folder is none of its own. The library goes on showing the
-/// one it had: its screenshots are still there.
+/// Gives the open preset another folder. The library goes on showing the one it had: its screenshots are still there.
 fn set_folder(s: &mut App, folder: PathBuf) {
-    let folder = if folder == s.settings.library.folder { PathBuf::new() } else { folder };
     let mut before = PathBuf::new();
     change(s, |preset| before = std::mem::replace(&mut preset.folder, folder));
     s.settings.keep_showing(before);
@@ -113,9 +111,9 @@ fn made_of(name: &str, preset: &Preset) -> String {
 }
 
 /// Where the next screenshot would go, from the name of the preset's folder on.
-fn preview(s: &App, preset: &Preset) -> String {
-    let folder = s.settings.placed(preset).folder;
-    let path = names::path(&preset.pattern, &folder, &example(), &preset.name);
+fn preview(preset: &Preset) -> String {
+    let folder = &preset.folder;
+    let path = names::path(&preset.pattern, folder, &example(), &preset.name);
     let inside = folder.parent().and_then(|above| path.strip_prefix(above).ok()).unwrap_or(&path);
     format!("{}.{}", format::path(inside), preset.format.extension())
 }
@@ -201,10 +199,7 @@ mod tests {
         let before = open(&s).unwrap().folder.clone();
         set_folder(&mut s, "D:/new".into());
         assert_eq!(s.settings.library.folders, [before]);
-        // Back in the screenshots folder it follows that one.
-        let usual = s.settings.library.folder.clone();
-        set_folder(&mut s, usual);
-        assert_eq!(open(&s).unwrap().folder, PathBuf::new());
+        assert_eq!(open(&s).unwrap().folder, PathBuf::from("D:/new"));
     }
 
     #[test]
@@ -217,7 +212,7 @@ mod tests {
         poll(&mut s);
         let preset = open(&s).unwrap();
         assert_eq!(preset.pattern, "{year}/{app}");
-        let preview = preview(&s, preset);
+        let preview = preview(preset);
         assert!(preview.starts_with("Broshot\\") && preview.ends_with("\\Firefox.png"), "{preview}");
     }
 

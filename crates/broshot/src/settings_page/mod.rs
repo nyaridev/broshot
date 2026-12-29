@@ -1,8 +1,7 @@
-//! Settings page: four named sections, one click away from each other; what people change most is in the first.
+//! Settings page: three named sections, one click away from each other; what people change most is in the first.
 
 mod app;
 mod capture;
-mod saving;
 mod search;
 
 // ── Imports ───────────────────────────────
@@ -20,7 +19,6 @@ use crate::{hotkeys, motion};
 pub enum Section {
     #[default]
     Screenshots,
-    Saving,
     Search,
     App,
 }
@@ -34,12 +32,11 @@ pub struct State {
 
 // ── Private helpers ───────────────────────
 impl Section {
-    const ALL: [Section; 4] = [Section::Screenshots, Section::Saving, Section::Search, Section::App];
+    const ALL: [Section; 3] = [Section::Screenshots, Section::Search, Section::App];
 
     fn shown(self) -> (&'static str, &'static Icon) {
         match self {
             Section::Screenshots => ("Screenshots", &icons::KEYBOARD),
-            Section::Saving => ("Saving", &icons::FOLDER),
             Section::Search => ("Search", &icons::SEARCH),
             Section::App => ("App", &icons::SLIDERS),
         }
@@ -72,7 +69,6 @@ pub fn view(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     });
     let cards = match now {
         Section::Screenshots => capture::cards(s, look),
-        Section::Saving => saving::cards(s, look),
         Section::Search => search::cards(s, look),
         Section::App => app::cards(s, look),
     };
@@ -110,10 +106,10 @@ mod tests {
         rt.click("open-settings");
         wait(&mut rt);
         assert_eq!(at(&rt), 120.0, "as it was left");
-        rt.click_by_role("tab", "Saving");
+        rt.click_by_role("tab", "Search");
         wait(&mut rt);
-        assert_eq!((rt.state.settings_page.section, at(&rt)), (Section::Saving, 0.0));
-        let ([_, y, ..], _) = rt.presented("open-folder").expect("it's drawn");
+        assert_eq!((rt.state.settings_page.section, at(&rt)), (Section::Search, 0.0));
+        let ([_, y, ..], _) = rt.presented("Read new screenshots").expect("it's drawn");
         assert!(y > 100.0, "the first card shows: {y}");
     }
 

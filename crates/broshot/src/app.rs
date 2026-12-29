@@ -271,7 +271,7 @@ pub fn do_pick(s: &mut App, pick: Pick, tx: &mut Tx) {
                 show(s, if pick == Pick::Library { View::Library } else { View::Settings });
             }
         }
-        Pick::Folder => folders::open(s, s.settings.in_use().folder, tx),
+        Pick::Folder => folders::open(s, s.settings.picked().folder.clone(), tx),
         Pick::Quit => leaving::quit(s, tx),
     }
 }

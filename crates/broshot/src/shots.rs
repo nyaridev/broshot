@@ -192,7 +192,7 @@ fn settle(s: &mut App, shot: Shot, kept: Kept, after: After, tx: &mut Tx) {
         let only_there = path.is_none();
         if !editor::open(s, shot.clone(), path) && only_there {
             // The editor holds another one with marks that aren't saved, so this one goes to a file instead.
-            let preset = s.settings.in_use();
+            let preset = s.settings.picked().clone();
             keep(s, shot, Some(preset), After { save: true, ..NOTHING });
         }
         app::open(s);
@@ -214,7 +214,7 @@ fn taken(s: &mut App, taken: Taken, tx: &mut Tx) {
         s.shots.choosing.push(shot);
         return chooser::show(s);
     }
-    let preset = after.save.then(|| s.settings.in_use());
+    let preset = after.save.then(|| s.settings.picked().clone());
     keep(s, shot, preset, after);
     tx.live_only();
 }
@@ -249,12 +249,12 @@ pub fn chosen(s: &mut App, picked: chooser::Picked) {
         let preset = match picked {
             chooser::Picked::Preset(id) => {
                 let picked = s.settings.presets.iter().find(|preset| preset.id == id);
-                picked.map(|preset| s.settings.placed(preset))
+                picked.cloned()
             }
             chooser::Picked::Usual => None,
             chooser::Picked::Drop => continue,
         };
-        let preset = preset.unwrap_or_else(|| s.settings.in_use());
+        let preset = preset.unwrap_or_else(|| s.settings.picked().clone());
         keep(s, shot, Some(preset), after);
     }
     if picked == chooser::Picked::Drop {
@@ -304,14 +304,14 @@ pub fn was_read(s: &mut App, shot: Shot, reading: Result<Reading, String>, with_
 /// Saves an edited screenshot that has no file yet, as the settings say for a new one.
 pub fn save_edited(s: &mut App, shot: Shot, tx: &mut Tx) {
     let after = After { save: true, copy: s.settings.capture.after.copy, ..NOTHING };
-    let preset = s.settings.in_use();
+    let preset = s.settings.picked().clone();
     keep(s, shot, Some(preset), after);
     tx.live_only();
 }
 
 /// Tries again to save what couldn't be, in `folder` when one was picked.
 pub fn save_lost(s: &mut App, folder: Option<PathBuf>) {
-    let mut preset = s.settings.in_use();
+    let mut preset = s.settings.picked().clone();
     if let Some(folder) = folder {
         preset.folder = folder;
     }

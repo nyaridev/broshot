@@ -69,7 +69,7 @@ fn place(s: &App, look: &Look) -> El {
     let line = match goes {
         Goes::Asks | Goes::Nowhere => hint(look, "You pick a place after each screenshot."),
         Goes::To(_) => {
-            let preset = s.settings.in_use();
+            let preset = s.settings.picked();
             let line = hint(look, format!("{}, as {}", format::short(&preset.folder), preset.format.name()));
             tooltip(line, format::path(&preset.folder))
         }

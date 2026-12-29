@@ -2,7 +2,6 @@
 //! screenshot; only "Custom…" shows the pattern behind them.
 
 // ── Imports ───────────────────────────────
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use broshot_core::names::{self, READY_FOLDERS, READY_NAMES, TOKENS};
@@ -11,8 +10,8 @@ use broshot_core::settings::Preset;
 use iro_ui::rune::{El, ScrollSpec, Tx, col, el, row};
 use iro_ui::style::Look;
 use iro_ui::{
-    Button, Chip, ChipSize, Computed, Dialog, IconButton, Segmented, SegmentedOption, SelectOption, Size, Slider,
-    TextField, Variant, icons, tooltip,
+    Button, Chip, ChipSize, Computed, Dialog, Segmented, SegmentedOption, SelectOption, Size, Slider, TextField,
+    Variant, icons, tooltip,
 };
 
 use super::{CUSTOM, change, made_of, open, preview, remove, set_folder, use_folders, use_name};
@@ -48,19 +47,16 @@ const REST: [(&str, &str); 8] = [
 ];
 
 // ── Private helpers ───────────────────────
-/// Where they're saved, with the way to another folder and back to the usual one.
-fn folder(s: &App, look: &Look, preset: &Preset) -> El {
+/// Where they're saved, with the way to another folder.
+fn folder(look: &Look, preset: &Preset) -> El {
     let small = px(look, "--iro-space-2");
-    let path = s.settings.placed(preset).folder;
-    let name = words(look, format::short(&path), "--iro-text-sm", "--iro-fg").wrap_anywhere();
-    let usual = IconButton::new(&icons::UNDO, "Back to the usual folder").key("usual-folder");
-    let usual = usual.on_press(|s: &mut App| set_folder(s, PathBuf::new()));
-    let usual = (!preset.folder.as_os_str().is_empty()).then(|| usual.build(look));
+    let path = &preset.folder;
+    let name = words(look, format::short(path), "--iro-text-sm", "--iro-fg").wrap_anywhere();
     let pick = |_: &mut App, tx: &mut Tx| folders::pick(tx, "Choose a folder for these screenshots", set_folder);
     let pick = Button::new("Change…").key("preset-folder").icon(&icons::FOLDER_EDIT).on_press(pick);
-    let name = tooltip(col().min_w(0.0).child(name), format::path(&path));
+    let name = tooltip(col().min_w(0.0).child(name), format::path(path));
     let line = row().w_full().gap(small).items_center().child(name).child(el().grow(1.0));
-    line.children(usual).child(pick.build(look))
+    line.child(pick.build(look))
 }
 
 /// The ready names as they'd be now, and the way to a pattern of one's own.
@@ -147,11 +143,11 @@ fn form(s: &App, look: &Look, preset: &Preset, layer: &mut Vec<El>) -> El {
     let custom = s.presets.custom;
     let own = custom.then(|| line("", pattern(s, look)));
     let ready = (!custom).then(|| line("Subfolders", subfolders(s, look)));
-    let made = format!("Saves as {}", preview(s, preset));
+    let made = format!("Saves as {}", preview(preset));
     col()
         .w_full()
         .child(line("Name", name.build(look).w_full()))
-        .child(line("Folder", folder(s, look, preset)))
+        .child(line("Folder", folder(look, preset)))
         .child(line("File name", file_name(s, look, preset, layer)))
         .child(motion::fold(look, "own-pattern", own))
         .child(motion::fold(look, "ready-subfolders", ready))

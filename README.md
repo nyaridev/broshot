@@ -29,7 +29,7 @@ There's no release yet. To build the installer:
 ## Use
 
 1. At the first start, choose a folder for your screenshots, or **Don't save them** to only have them on the clipboard.
-   **Settings** changes it later; the library goes on showing the folder before.
+   You can change it later on the **Capture** page; the library goes on showing the folder before.
 2. Press a hotkey: Print Screen for an area, with Alt for a window, with Ctrl for the full screen, with Shift for the last
    area. In **Settings**, click a hotkey and press the new keys, or choose **Add another**. If another app has them, such
    as Greenshot, Broshot says so and offers free ones.
@@ -38,9 +38,8 @@ There's no release yet. To build the installer:
    place, **Add to clipboard**, **Add its text to clipboard**, or **Open in the editor**.
 5. In the editor, pick what to draw above the picture. Shift makes a shape as wide as it's high.
 
-**Places to save** each have a file name, a file type (PNG, JPG or WebP) with its quality, and a folder of their own if you
-like. Pick one under **Save to**, or **Ask each time**; the pencil changes it. Names and subfolders are picked
-from a list; **Custom…** lets you write your own, where a `/` makes a subfolder.
+**Places to save** each have a folder, a file name, and a file type (PNG, JPG or WebP) with its quality. Pick one under
+**Save to**, or **Ask each time**; the pencil changes it, and **New…** adds one. Names and subfolders are picked from a list; **Custom…** lets you write your own, where a `/` makes a subfolder.
 
 **When a folder is missing or full,** the screenshot goes to a safe folder in Broshot's own data, and Broshot says so.
 

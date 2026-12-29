@@ -65,10 +65,6 @@ pub const SCENES: &[Scene] = &[
         *s = first_run();
         folders::pretend(s, "C:/path/to/Pictures", true);
     }),
-    ("folder-asking", |s| {
-        *s = dark(settings_at(Section::Saving));
-        folders::pretend(s, "D:/Screenshots", false);
-    }),
     ("library", |s| *s = library()),
     ("library-dark", |s| *s = dark(library())),
     ("library-reading", |s| {
@@ -144,13 +140,8 @@ pub const SCENES: &[Scene] = &[
         s.settings.hotkeys.area.push("ctrl+shift+4".into());
         s.listening = Some((Kind::Area, 1));
     }),
-    ("settings-saving", |s| *s = settings_at(Section::Saving)),
-    ("settings-saving-dark", |s| *s = dark(settings_at(Section::Saving))),
     ("settings-search", |s| *s = settings_at(Section::Search)),
-    ("settings-search-dark", |s| {
-        *s = dark(settings_at(Section::Search));
-        s.settings.library.folders.push("C:/path/to/Old screenshots".into());
-    }),
+    ("settings-search-dark", |s| *s = dark(settings_at(Section::Search))),
     ("settings-app", |s| *s = settings_at(Section::App)),
     ("settings-app-dark", |s| *s = dark(settings_at(Section::App))),
     ("lost", |s| *s = with_lost()),
@@ -383,9 +374,10 @@ fn on(view: View) -> App {
     App { view, ..app() }
 }
 
-fn first_run() -> App {
+pub fn first_run() -> App {
     let mut s = app();
     s.settings.library = Default::default();
+    s.settings.presets = vec![Preset::default()];
     s
 }
 
@@ -426,10 +418,9 @@ pub fn sample(dir: &Path, count: usize) {
     let folder = dir.join("Screenshots");
     std::fs::create_dir_all(&folder).expect("a folder for the sample");
     let mut settings = Settings::default();
-    settings.move_to(folder);
-    settings.library.ready = true;
-    let preset = settings.in_use();
-    settings.mirage.rules = vec![Rule { find: "faktura".into(), tag: "invoice".into() }];
+    settings.begin_in(folder);
+    let preset = settings.picked().clone();
+    settings.mirage.rules = vec![Rule { find: "invoice".into(), tag: "bills".into() }];
     let mut catalog = Catalog::open(dir).expect("the sample's catalog");
     for at in 0..count {
         let (app, title, ..) = SHOTS[at % SHOTS.len()];
@@ -468,10 +459,9 @@ pub fn app() -> App {
         },
     ];
     let mut settings = Settings { presets, ..Settings::default() };
-    settings.move_to(FOLDER.into());
+    settings.begin_in(FOLDER.into());
     settings.look.theme = Theme::Light;
-    settings.library.ready = true;
-    settings.mirage.rules = vec![Rule { find: "faktura".into(), tag: "invoice".into() }];
+    settings.mirage.rules = vec![Rule { find: "invoice".into(), tag: "bills".into() }];
     let mut s = App::new(Jobs::default(), settings, true);
     s.standing = Some(std::array::from_fn(|_| vec![Standing::Works]));
     s.library.pretend(shelf(SHOTS.len()), (0, 0));
