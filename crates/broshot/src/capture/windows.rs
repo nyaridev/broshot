@@ -36,8 +36,8 @@ const STORE_APPS: &str = "ApplicationFrameHost";
 const SMALLEST: u32 = 24;
 /// How long a window takes to be gone from the screen: its effect, then Windows'.
 const GONE: Duration = Duration::from_millis(600);
-/// How long a window has to draw itself; the tests also run on slow computers.
-const PATIENCE: Duration = Duration::from_millis(if cfg!(test) { 10_000 } else { 700 });
+/// How long a window has to draw itself.
+const PATIENCE: Duration = Duration::from_millis(700);
 
 // ── Types ─────────────────────────────────
 #[derive(Clone, Debug)]
@@ -402,14 +402,18 @@ mod tests {
         for ([b, g, r], area) in [BACK, MENU, FRONT] {
             broshot_core::layers::fill(&mut frozen, area, [b, g, r, 255]);
         }
-        let taken = answered(move || {
+        let (taken, order) = answered(move || {
             let windows = all();
             let find = |area| windows.iter().position(|window| window.area == area).expect("it's there");
-            [BACK, FRONT].map(|(_, area)| uncovered(&windows, find(area), &frozen, (0, 0)))
+            let taken = [BACK, FRONT].map(|(_, area)| uncovered(&windows, find(area), &frozen, (0, 0)));
+            (taken, windows)
         });
         // SAFETY: this thread's windows.
         [front, menu, back].into_iter().for_each(|window| _ = unsafe { DestroyWindow(window) });
-        let [Some(taken), None] = taken else { panic!("only the one at the back is covered") };
+        let got = taken.each_ref().map(Option::is_some);
+        let [Some(taken), None] = taken else {
+            panic!("only the one at the back is covered: {got:?}, front first {order:?}")
+        };
         let color = |x, y| <[u8; 3]>::try_from(&taken.pixel(x, y)[..3]).unwrap();
         assert_eq!((taken.width, taken.height), (400, 300));
         assert_eq!((color(5, 5), color(350, 150)), (BACK.0, BACK.0), "in the open, and under the other one");
