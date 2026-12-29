@@ -37,7 +37,7 @@ const SOFT: [u8; 4] = [110, 118, 132, 255];
 const SHOTS: [(&str, &str, &str, &[&str]); 8] = [
     ("Firefox", "Invoice 2026/118", "An invoice on a white page.", &["firefox", "invoice"]),
     ("Visual Studio Code", "search.rs", "Source code in a dark editor.", &["code", "visual studio code"]),
-    ("Photos", "beach.jpg", "A red boat on the sea at sunset.", &["boat", "photos", "sunset"]),
+    ("Photos", "stripes.png", "Light stripes on a violet background.", &["photos", "stripes", "violet"]),
     ("Discord", "general", "A chat between three people.", &["chat", "discord"]),
     ("Firefox", "Rower miejski", "A page that sells a bicycle.", &["bicycle", "firefox"]),
     ("Terminal", "cargo test", "Text in a dark terminal.", &["terminal"]),
@@ -220,26 +220,21 @@ fn code(lines: &[&str]) -> Sheet {
     sheet
 }
 
-/// A boat on the sea at sunset, in a few flat shapes.
-fn sea() -> Sheet {
-    let mut sheet = Sheet::new([255, 183, 130, 255]);
-    for y in 0..470 {
-        let share = |from: u8, to: u8| (f32::from(from) + (f32::from(to) - f32::from(from)) * y as f32 / 470.0) as u8;
-        sheet.fill([0, y, SIZE.0, y + 1], [share(84, 255), share(96, 178), share(160, 120), 255]);
-    }
-    let middle = (860.0, 400.0);
-    for y in 0..470_u32 {
-        let half = (120.0_f32.powi(2) - (y as f32 - middle.1).powi(2)).max(0.0).sqrt();
-        if half > 0.0 {
-            sheet.fill([(middle.0 - half) as u32, y, (middle.0 + half) as u32, y + 1], [255, 236, 170, 255]);
-        }
-    }
-    sheet.fill([0, 470, SIZE.0, SIZE.1], [39, 76, 119, 255]);
-    for y in 0..90 {
-        sheet.fill([300 + y, 480 + y, 700 - y, 481 + y], [198, 40, 40, 255]);
-    }
-    for y in 0..230 {
-        sheet.fill([500, 240 + y, 502 + y * 2 / 3, 241 + y], [250, 250, 250, 255]);
+/// Light stripes across a soft violet: a picture of nothing in particular.
+fn stripes() -> Sheet {
+    let [red, green, blue] = [140.0_f32, 90.0, 220.0];
+    let mut sheet = Sheet::new([0; 4]);
+    // It's made for 160 points across, and drawn as much larger as this picture is.
+    let point = 160.0 / SIZE.0 as f32;
+    // Three of every sixteen points are light, with an edge a pixel wide.
+    let light = |along: f32| {
+        let from_middle = ((along + 6.5).rem_euclid(16.0) - 8.0).abs();
+        50.0 * ((1.5 - from_middle) / (2.0 * point) + 0.5).clamp(0.0, 1.0)
+    };
+    let shade = |from: f32, x: f32, y: f32| (from / 2.0 + 40.0 + x / 2.0 + y / 3.0 + light(x + y)).min(255.0) as u8;
+    for (at, pixel) in sheet.picture.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((at as u32 % SIZE.0) as f32 * point, (at as u32 / SIZE.0) as f32 * point);
+        *pixel = [shade(red, x, y), shade(green, y, x), shade(blue, x, x), 255];
     }
     sheet
 }
@@ -266,7 +261,7 @@ fn draw(which: usize) -> (Picture, Reading) {
             "    Words::new(fold(text))",
             "}",
         ]),
-        2 => sea(),
+        2 => stripes(),
         3 => page(
             "general",
             &["Kuba: the new build is up", "Ola: łódź looks great now", "Kuba: thanks! Any bugs?", "Ola: none so far"],
@@ -299,9 +294,8 @@ fn draw(which: usize) -> (Picture, Reading) {
     let object = |name: &str, area, score| Object { name: name.into(), area, score };
     let objects = match which % SHOTS.len() {
         2 => vec![
-            object("red boat", [300.0, 236.0, 700.0, 572.0], 0.86),
-            object("sun", [738.0, 278.0, 982.0, 472.0], 0.71),
-            object("sea", [0.0, 470.0, 1280.0, 800.0], 0.64),
+            object("violet background", [0.0, 0.0, 1280.0, 800.0], 0.86),
+            object("light stripe", [736.0, 256.0, 1280.0, 800.0], 0.71),
         ],
         4 => vec![object("bicycle", [120.0, 220.0, 640.0, 470.0], 0.6)],
         _ => Vec::new(),
@@ -317,7 +311,7 @@ fn draw(which: usize) -> (Picture, Reading) {
     let part = Area { x: from.0, y: from.1, width, height };
     let picture = sheet.picture.crop(part).expect("it's inside");
     let (_, _, description, _) = SHOTS[which % SHOTS.len()];
-    let scene = if which == 2 { "outdoor, sea, sunset" } else { "computer interface, screenshot" };
+    let scene = if which == 2 { "abstract, violet, stripes" } else { "computer interface, screenshot" };
     (picture, Reading { lines, objects, scene: scene.into(), description: description.into() })
 }
 

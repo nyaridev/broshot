@@ -27,7 +27,7 @@ fn the_arrows_go_through_what_the_library_shows_and_escape_goes_back() {
 #[test]
 fn an_object_picked_beside_the_picture_shows_its_box() {
     let mut rt = window(fake::viewer(2, false));
-    rt.click_by_role("button", "red boat");
+    rt.click_by_role("button", "violet background");
     let viewer = rt.state.viewer.as_ref().unwrap();
     assert!(viewer.boxes);
     assert_eq!(viewer.lit, Some(0));
