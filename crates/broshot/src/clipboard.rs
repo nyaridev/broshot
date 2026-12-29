@@ -70,14 +70,24 @@ fn put(format: u32, bytes: &[u8]) -> bool {
 // ── Public API ────────────────────────────
 /// Puts a picture, a text or both on the clipboard in place of what's there.
 pub fn copy(picture: Option<&Picture>, words: Option<&str>) -> Result<(), String> {
+    copy_packed(picture, || picture?.encode(Format::Png, 100).ok(), words)
+}
+
+/// `copy` for a picture that something else needs as a PNG too: `packed` gives that one.
+pub fn copy_packed<P: AsRef<[u8]>>(
+    picture: Option<&Picture>,
+    packed: impl FnOnce() -> Option<P>,
+    words: Option<&str>,
+) -> Result<(), String> {
     // Everything is ready before the clipboard is taken, so nobody else waits for it long.
     let mut data = Vec::new();
+    let mut packed_as = None;
     if let Some(picture) = picture {
         let png: Vec<u16> = "PNG\0".encode_utf16().collect();
         // SAFETY: the name ends in a zero.
         let png = unsafe { RegisterClipboardFormatW(png.as_ptr()) };
         data.push((u32::from(CF_DIB), dib(picture)));
-        data.extend(picture.encode(Format::Png, 100).ok().filter(|_| png != 0).map(|bytes| (png, bytes)));
+        packed_as = packed().filter(|_| png != 0).map(|bytes| (png, bytes));
     }
     data.extend(words.map(|words| (u32::from(CF_UNICODETEXT), text(words))));
     let open = (0..TRIES).any(|round| {
@@ -93,7 +103,9 @@ pub fn copy(picture: Option<&Picture>, words: Option<&str>) -> Result<(), String
     // SAFETY: open since above.
     let done = unsafe {
         let emptied = EmptyClipboard() != 0;
-        let done = emptied && data.iter().fold(true, |all, (format, bytes)| put(*format, bytes) && all);
+        let packed = packed_as.iter().map(|(format, bytes)| (*format, bytes.as_ref()));
+        let all = data.iter().map(|(format, bytes)| (*format, bytes.as_slice())).chain(packed);
+        let done = emptied && all.fold(true, |all, (format, bytes)| put(format, bytes) && all);
         CloseClipboard();
         done
     };

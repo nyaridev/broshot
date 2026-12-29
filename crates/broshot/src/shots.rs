@@ -4,12 +4,13 @@
 
 // ── Imports ───────────────────────────────
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use broshot_core::catalog::Catalog;
 use broshot_core::mirage::Reading;
+use broshot_core::picture::Format;
 use broshot_core::save::Saved;
 use broshot_core::settings::{After, Preset};
 use broshot_core::{Picture, library as shelf, names, save};
@@ -100,11 +101,25 @@ fn keep(s: &mut App, shot: Shot, preset: Option<Preset>, after: After) {
     let (reads, rules) = (s.settings.mirage.on, s.settings.mirage.rules.clone());
     let work = move |dir: PathBuf| {
         let _way = way;
-        // First, as it's what the user may paste already.
-        let copied = after.copy.then(|| clipboard::copy(Some(&own.picture), None));
-        let saved = preset.map(|preset| {
-            folders::make_usual(&preset.folder);
-            save::save(&own.picture, &preset, &own.about, &config::safe(&dir))
+        // The clipboard and most files take a PNG. It's made once, by whichever needs it first, as that's what takes longest
+        // of a picture full of text. Neither waits for the other: another program may hold the clipboard for a while.
+        let png = OnceLock::new();
+        let packed = || png.get_or_init(|| own.picture.encode(Format::Png, 100)).as_ref();
+        let (saved, copied) = std::thread::scope(|threads| {
+            let copy = || clipboard::copy_packed(Some(&own.picture), || packed().ok(), None);
+            let copying = after.copy.then(|| threads.spawn(copy));
+            let saved = preset.map(|preset| {
+                folders::make_usual(&preset.folder);
+                let safe = config::safe(&dir);
+                if preset.format == Format::Png {
+                    packed().map_err(Clone::clone).and_then(|png| save::save_bytes(png, &preset, &own.about, &safe))
+                } else {
+                    save::save(&own.picture, &preset, &own.about, &safe)
+                }
+            });
+            // A crash there is a copy that failed, and the file is safe.
+            let copied = copying.map(|copying| copying.join().unwrap_or_else(|_| Err("Copying it crashed.".into())));
+            (saved, copied)
         });
         let mut small = None;
         if let Some(Ok(saved)) = &saved {

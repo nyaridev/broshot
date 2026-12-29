@@ -118,18 +118,22 @@ fn reason(error: &io::Error, folder: &Path) -> String {
 /// Saves a screenshot by its preset, or into `safe` when that can't be done. An error means it's in neither: the caller
 /// still has the picture and says so.
 pub fn save(picture: &Picture, preset: &Preset, shot: &Shot, safe: &Path) -> Result<Saved, String> {
-    let bytes = picture.encode(preset.format, preset.quality)?;
+    save_bytes(&picture.encode(preset.format, preset.quality)?, preset, shot, safe)
+}
+
+/// `save` for a picture that's already in its preset's format.
+pub fn save_bytes(bytes: &[u8], preset: &Preset, shot: &Shot, safe: &Path) -> Result<Saved, String> {
     let note = Note { app: shot.app.clone(), title: shot.title.clone() };
     let extension = preset.format.extension();
     // The preset's own folder is never made here: a drive that's missing would leave screenshots where nobody looks.
     let there = if preset.folder.is_dir() { Ok(()) } else { Err(io::Error::from(ErrorKind::NotFound)) };
     let stem = names::path(&preset.pattern, &preset.folder, shot, &preset.name);
-    let why = match there.and_then(|()| write_new(&stem, extension, &bytes, &note)) {
+    let why = match there.and_then(|()| write_new(&stem, extension, bytes, &note)) {
         Ok(path) => return Ok(Saved { path, moved: None }),
         Err(error) => reason(&error, &preset.folder),
     };
     let stem = names::path("{app}_{date}_{time}", safe, shot, &preset.name);
-    match write_new(&stem, extension, &bytes, &note) {
+    match write_new(&stem, extension, bytes, &note) {
         Ok(path) => Ok(Saved { path, moved: Some(why) }),
         Err(error) => Err(format!("{why} The safe folder failed too: {}", reason(&error, safe))),
     }
