@@ -4,17 +4,19 @@
 use std::ffi::c_void;
 use std::path::Path;
 use std::ptr::null_mut;
+use std::time::Duration;
 
 use broshot_core::Area;
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute};
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, InternalGetWindowText, IsIconic, IsWindowVisible, WS_EX_TRANSPARENT,
+    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowDisplayAffinity, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, InternalGetWindowText, IsIconic, IsWindowVisible, SW_MINIMIZE,
+    SetWindowDisplayAffinity, ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_EX_TRANSPARENT,
 };
 use windows_sys::core::BOOL;
 
@@ -25,6 +27,8 @@ const DESKTOP: [&str; 2] = ["Progman", "WorkerW"];
 const STORE_APPS: &str = "ApplicationFrameHost";
 /// Smaller ones are helpers nobody means, in pixels.
 const SMALLEST: u32 = 24;
+/// How long a window takes to be gone from the screen: its effect, then Windows'.
+const GONE: Duration = Duration::from_millis(600);
 
 // ── Types ─────────────────────────────────
 #[derive(Clone, Debug)]
@@ -57,6 +61,14 @@ fn attribute<T: Default>(window: HWND, which: i32) -> Option<T> {
     (done == 0).then_some(value)
 }
 
+/// Whether pictures of the screen have a window on them, as Windows counts it; 0 for one that's on them.
+fn affinity(window: HWND) -> u32 {
+    let mut affinity = WDA_NONE;
+    // SAFETY: a local that outlives the call; a window that closed meanwhile only answers no.
+    unsafe { GetWindowDisplayAffinity(window, &mut affinity) };
+    affinity
+}
+
 /// Where a window is, when it's one a person sees.
 fn seen(window: HWND) -> Option<Area> {
     // SAFETY: a window that closed meanwhile only answers no.
@@ -66,6 +78,10 @@ fn seen(window: HWND) -> Option<Area> {
         }
         // Clicks go through it: a game's or a chat's overlay, over everything and mostly empty.
         if GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TRANSPARENT as isize != 0 {
+            return None;
+        }
+        // It's on no picture of the screen, as Broshot's own card.
+        if affinity(window) == WDA_EXCLUDEFROMCAPTURE {
             return None;
         }
         // On another desktop, or a store app that sleeps.
@@ -95,6 +111,18 @@ unsafe extern "system" fn each_window(window: HWND, list: LPARAM) -> BOOL {
         // SAFETY: `list` is the vector `all` passes, which outlives the call.
         let list = unsafe { &mut *std::ptr::with_exposed_provenance_mut::<Vec<Window>>(list as usize) };
         list.push(Window { handle: window.expose_provenance(), area });
+    }
+    1
+}
+
+unsafe extern "system" fn each_of_ours(window: HWND, list: LPARAM) -> BOOL {
+    // SAFETY: `list` is the vector `leave_us_out` passes, which outlives the call.
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(window, &mut id);
+        if id == GetCurrentProcessId() && IsWindowVisible(window) != 0 && affinity(window) == WDA_NONE {
+            (*std::ptr::with_exposed_provenance_mut::<Vec<usize>>(list as usize)).push(window.expose_provenance());
+        }
     }
     1
 }
@@ -142,6 +170,43 @@ fn described(program: &str) -> Option<String> {
 }
 
 // ── Public API ────────────────────────────
+/// Broshot's own windows, on no picture of the screen for as long as this is there.
+pub struct LeftOut(Vec<usize>);
+
+/// Leaves them out, so nobody has to wait until they're out of the way. Windows from before 2020 can't do that: there they
+/// go, and come back as the app opens its window after the screenshot.
+pub fn leave_us_out() -> LeftOut {
+    let mut ours: Vec<usize> = Vec::new();
+    let list = (&raw mut ours).expose_provenance() as LPARAM;
+    // SAFETY: `each_of_ours` gets the list back, and only during this call. The windows are this program's.
+    unsafe {
+        EnumWindows(Some(each_of_ours), list);
+        let mut all = true;
+        for window in ours.iter().map(|window| std::ptr::with_exposed_provenance_mut(*window)) {
+            if SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) == 0 {
+                all = false;
+                ShowWindowAsync(window, SW_MINIMIZE);
+            }
+        }
+        if all {
+            // The screen has them until its next picture, which may be on its way already.
+            (0..2).for_each(|_| _ = DwmFlush());
+        } else {
+            std::thread::sleep(GONE);
+        }
+    }
+    LeftOut(ours)
+}
+
+impl Drop for LeftOut {
+    fn drop(&mut self) {
+        for window in &self.0 {
+            // SAFETY: as in `leave_us_out`.
+            unsafe { SetWindowDisplayAffinity(std::ptr::with_exposed_provenance_mut(*window), WDA_NONE) };
+        }
+    }
+}
+
 /// Every window a person sees, the front one first.
 pub fn all() -> Vec<Window> {
     let mut windows: Vec<Window> = Vec::new();

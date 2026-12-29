@@ -18,12 +18,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use broshot_core::layers::upright;
 use broshot_core::names::Shot;
 use broshot_core::settings::{self, Hotkeys, Theme};
 use broshot_core::{Area, Picture};
 use chrono::Local;
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::Input::Ime::ImmDisableIME;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetCursorPos, KillTimer, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW,
     SPI_GETCLIENTAREAANIMATION, SetTimer, SystemParametersInfoW, TranslateMessage, WM_APP, WM_HOTKEY, WM_QUIT,
@@ -71,7 +73,8 @@ pub enum Event {
 
 enum Ask {
     Config(Box<Config>),
-    Take(Kind),
+    /// Whether Broshot's own window is there and has to be left out.
+    Take(Kind, bool),
     Listen(bool),
 }
 
@@ -133,12 +136,6 @@ fn is_still() -> bool {
     known != 0 && moves == 0
 }
 
-/// Blue, green, red to red, green, blue.
-fn upright(mut picture: Picture) -> Picture {
-    picture.rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
-    picture
-}
-
 impl Work {
     fn tell_taken(&self, bgr: &Picture, inside: Area, named: Named, selected: Option<Area>) {
         let Some(picture) = bgr.crop(inside).map(upright) else {
@@ -149,22 +146,25 @@ impl Work {
         (self.tell)(Event::Taken(Box::new(Taken { picture, shot, selected })));
     }
 
-    fn freeze(&self) -> Result<(Frozen, Vec<Window>), String> {
+    fn freeze(&self, without_us: bool) -> Result<(Frozen, Vec<Window>), String> {
         match &self.pretend {
             Some(picture) => Ok((Frozen::pretend(Picture::read(picture)?), Vec::new())),
-            None => Ok((screens::freeze(self.config.capture.pointer)?, windows::all())),
+            None => {
+                let _out = without_us.then(windows::leave_us_out);
+                Ok((screens::freeze(self.config.capture.pointer)?, windows::all()))
+            }
         }
     }
 
     /// Takes a screenshot now, or opens the selection for it.
-    fn take(&mut self, kind: Kind) {
+    fn take(&mut self, kind: Kind, without_us: bool) {
         // One selection at a time: its own screen would be frozen over it.
         if self.open.is_some() {
             return;
         }
         pace::hurry(true);
         overlay::clear();
-        let (frozen, windows) = match self.freeze() {
+        let (frozen, windows) = match self.freeze(without_us) {
             Ok(frozen) => frozen,
             Err(why) => return (self.tell)(Event::Failed(why)),
         };
@@ -200,10 +200,10 @@ impl Work {
     }
 
     /// Takes a screenshot after the delay that's set.
-    fn ask(&mut self, kind: Kind) {
+    fn ask(&mut self, kind: Kind, without_us: bool) {
         self.forget_wait();
         match self.config.capture.delay {
-            0 => self.take(kind),
+            0 => self.take(kind, without_us),
             // SAFETY: a timer of this thread, without a window.
             seconds => self.waiting = Some((kind, unsafe { SetTimer(null_mut(), 0, seconds * 1000, None) })),
         }
@@ -286,21 +286,21 @@ fn hear(message: &MSG, asks: &Receiver<Ask>) {
     match message.message {
         WM_HOTKEY if message.hwnd.is_null() => {
             if let Some(kind) = Kind::pressed(message.wParam) {
-                with_work(|work| work.ask(kind));
+                with_work(|work| work.ask(kind, false));
             }
         }
         WM_TIMER if message.hwnd.is_null() => with_work(|work| {
             if work.waiting.is_some_and(|(_, timer)| timer == message.wParam)
                 && let Some(kind) = work.forget_wait()
             {
-                work.take(kind);
+                work.take(kind, false);
             }
         }),
         WM_APP if message.hwnd.is_null() => {
             for ask in asks.try_iter() {
                 with_work(|work| match ask {
                     Ask::Config(config) => work.use_config(*config),
-                    Ask::Take(kind) => work.ask(kind),
+                    Ask::Take(kind, without_us) => work.ask(kind, without_us),
                     Ask::Listen(on) => work.listen(on),
                 });
             }
@@ -358,8 +358,12 @@ impl Captures {
         let begin = move || {
             #[cfg(test)]
             tests::hide();
-            // SAFETY: looking for a message gives the thread a queue, so what's posted to it from now on arrives.
+            // Nothing is typed into the selection. Windows would get text input ready each time it has the keyboard, which can
+            // hold it up for two seconds.
+            // SAFETY: before this thread has a window, as it asks for. Looking for a message gives the thread a queue, so
+            // what's posted to it from now on arrives.
             let thread = unsafe {
+                ImmDisableIME(0);
                 PeekMessageW(&mut MSG::default(), null_mut(), 0, 0, PM_NOREMOVE);
                 GetCurrentThreadId()
             };
@@ -395,7 +399,12 @@ impl Captures {
     }
 
     pub fn take(&self, kind: Kind) {
-        self.ask(Ask::Take(kind));
+        self.ask(Ask::Take(kind, false));
+    }
+
+    /// The same without Broshot's own window on it, which may stay where it is.
+    pub fn take_without_us(&self, kind: Kind) {
+        self.ask(Ask::Take(kind, true));
     }
 
     /// Hears the next key as a hotkey, or stops hearing. The hotkeys rest meanwhile.

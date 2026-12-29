@@ -32,7 +32,7 @@ const TOGETHER: f64 = 0.03;
 
 // ── Types ─────────────────────────────────
 /// A file as it was when it changed last: an edited one has another picture.
-type Source = (PathBuf, i64);
+pub type Source = (PathBuf, i64);
 
 /// A picture as it is now.
 #[derive(Clone)]
@@ -62,7 +62,7 @@ pub struct Pictures {
 // ── Private helpers ───────────────────────
 /// The picture as it's kept: made smaller when it's larger than a tile, and never larger, so a tiny one has empty room
 /// around it.
-fn small(picture: &Shot) -> Shot {
+pub fn small(picture: &Shot) -> Shot {
     let (width, height) = (picture.width, picture.height);
     if width >= TILE.0 || height >= TILE.1 {
         return picture.fitted(SIZE.0, SIZE.1);
@@ -108,12 +108,10 @@ impl Pictures {
         Picture::Loading
     }
 
-    /// Gives a file its picture, for scenes.
-    #[cfg(any(test, debug_assertions))]
-    pub fn pretend(&self, path: PathBuf, modified: i64, picture: &Shot) {
-        let small = small(picture);
+    /// Gives a file its picture, which `small` made.
+    pub fn put(&self, source: Source, small: Shot) {
         let ready = Picture::Ready(Pixels::from_rgba(small.width, small.height, small.rgba));
-        self.slots.borrow_mut().insert((path, modified), Slot { picture: ready, used: 0 });
+        self.slots.borrow_mut().insert(source, Slot { picture: ready, used: self.asked.get() });
     }
 
     /// Starts as many as may load at once.

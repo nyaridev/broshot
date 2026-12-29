@@ -181,6 +181,25 @@ fn a_selection_from_the_first_key_to_the_picture() {
     assert!(start.elapsed() >= Duration::from_millis(900));
 }
 
+/// The first two are quick whatever happens: getting text input ready only holds up those after.
+#[test]
+fn every_selection_is_there_at_once() {
+    let _turn = turn();
+    let hidden = Hidden::new(1280, 800, settings::Capture::default());
+    for round in 0..4 {
+        hidden.captures.take(Kind::Window);
+        let start = Instant::now();
+        let window = hidden.window(true);
+        while solid(window) < 255 {
+            assert!(start.elapsed() < Duration::from_secs(1), "round {round}: {} after a second", solid(window));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        post(window, WM_KEYDOWN, usize::from(VK_ESCAPE), (0, 0));
+        assert!(matches!(hidden.events.recv_timeout(WAIT), Ok(Event::Cancelled)));
+        hidden.window(false);
+    }
+}
+
 /// A 4K screen's.
 fn stage() -> Stage {
     Stage { scales: vec![1.5], at: (0, 0), frame: Duration::from_secs(1) / 60, fades: true }
@@ -194,7 +213,7 @@ fn how_soon_a_selection_opens_on_a_4k_screen() {
     hide();
     let desktop = paint::tests::desktop(3840, 2160);
     let ink = Ink::new(true);
-    // On a desktop nobody sees, Windows takes 2 seconds to refuse to bring the third one to the front.
+    // This isn't the capture thread, so Windows gets text input ready for it: the third one would take 2 seconds.
     for _ in 0..2 {
         let start = Instant::now();
         let paint = Paint::new(desktop.clone(), ink.clone());

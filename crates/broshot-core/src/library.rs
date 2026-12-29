@@ -163,17 +163,16 @@ pub fn scan(catalog: &mut Catalog, folders: &[PathBuf], rules: &[Rule]) -> Resul
 }
 
 /// Adds a screenshot that was just saved, or one that was edited, with what's known of it.
-pub fn add(catalog: &mut Catalog, path: &Path, shot: &Shot, waiting: bool, rules: &[Rule]) -> Result<(), String> {
+pub fn add(catalog: &mut Catalog, path: &Path, shot: &Shot, waiting: bool, rules: &[Rule]) -> Result<Entry, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     let found = found(path.clone()).ok_or("The screenshot isn't there any more.")?;
     let size = (shot.width, shot.height);
     let (app, title) = (shot.app.clone(), shot.title.clone());
     let new = New { found, taken: shot.taken.timestamp(), size, app, title, waiting };
     catalog.update(&[new], &[])?;
-    match catalog.entry(&path)? {
-        Some(entry) => tag_by_itself(catalog, &entry, rules),
-        None => Ok(()),
-    }
+    let entry = catalog.entry(&path)?.ok_or("The library didn't take the screenshot.")?;
+    tag_by_itself(catalog, &entry, rules)?;
+    Ok(entry)
 }
 
 /// Reads the next screenshot that waits for Mirage, `first` before the others. Gives its id; none when nothing waits or

@@ -18,14 +18,12 @@ use iro_ui::rune::{OverlayHandle, Tx};
 use crate::app::{self, App};
 use crate::capture::{Event, Kind, Taken};
 use crate::clipboard;
+use crate::pictures::{self, Source};
 use crate::system::card::{self, Card, Says};
 use crate::system::chooser::{self, Chooser};
-use crate::wake::Wake;
 use crate::{config, editor, hotkeys, library};
 
 // ── Constants ─────────────────────────────
-/// How long the window takes to be gone from the screen, in seconds: its effect, then Windows'.
-const GONE: f64 = 0.6;
 /// Nothing but what's added to it.
 const NOTHING: After = After { save: false, copy: false, copy_text: false, edit: false, choose: false };
 /// How long the app's end waits for screenshots on their way to the disk.
@@ -51,9 +49,7 @@ pub struct State {
     /// Those that couldn't be saved anywhere, and why the last one couldn't.
     pub lost: Vec<Shot>,
     pub why: String,
-    /// A capture asked for in the window, and when that's out of the way.
-    due: Option<(Kind, f64)>,
-    /// The window went away for a capture and comes back after it.
+    /// A capture was asked for in the window, which is in front again after it.
     away: bool,
     /// The small windows over the screen; none on made-up data.
     pub card: Option<OverlayHandle<Card>>,
@@ -65,6 +61,8 @@ struct Kept {
     /// None when it isn't to be saved.
     saved: Option<Result<Saved, String>>,
     copied: Option<Result<(), String>>,
+    /// Its small picture for the library, made from the one at hand: nobody waits for the file to be read again.
+    small: Option<(Source, Picture)>,
 }
 
 /// Counts a screenshot as on its way for as long as it's there, also when saving it crashes.
@@ -93,6 +91,11 @@ fn come_back(s: &mut App) {
 /// Saves a screenshot by `preset`, copies it, or both.
 fn keep(s: &mut App, shot: Shot, preset: Option<Preset>, after: After) {
     s.shots.saving += 1;
+    if after.save || after.copy {
+        // At once, as it says that the screenshot is taken. What came of it follows on the same card.
+        let says = Says::new(if after.save { "Saving…" } else { "Copying…" }, String::new());
+        card::show(s, says.of(&shot.picture, None));
+    }
     let (own, way) = (shot.clone(), OnTheWay::new());
     let (reads, rules) = (s.settings.mirage.on, s.settings.mirage.rules.clone());
     let work = move |dir: PathBuf| {
@@ -100,19 +103,21 @@ fn keep(s: &mut App, shot: Shot, preset: Option<Preset>, after: After) {
         // First, as it's what the user may paste already.
         let copied = after.copy.then(|| clipboard::copy(Some(&own.picture), None));
         let saved = preset.map(|preset| save::save(&own.picture, &preset, &own.about, &config::safe(&dir)));
+        let mut small = None;
         if let Some(Ok(saved)) = &saved {
             let add = |mut catalog| shelf::add(&mut catalog, &saved.path, &own.about, reads, &rules);
-            // The screenshot is safe; a look at the folder finds it later.
-            if let Err(why) = Catalog::open(&dir).and_then(add) {
-                eprintln!("broshot: the library doesn't know {} yet: {why}", saved.path.display());
+            match Catalog::open(&dir).and_then(add) {
+                Ok(entry) => small = Some(((entry.path, entry.modified), pictures::small(&own.picture))),
+                // The screenshot is safe; a look at the folder finds it later.
+                Err(why) => eprintln!("broshot: the library doesn't know {} yet: {why}", saved.path.display()),
             }
         }
-        Ok(Kept { saved, copied })
+        Ok(Kept { saved, copied, small })
     };
     s.jobs.run("save screenshot", work, move |s, kept, tx| {
         s.shots.saving -= 1;
         // A crash is a screenshot that wasn't saved, like any other.
-        let kept = kept.unwrap_or_else(|why| Kept { saved: Some(Err(why)), copied: None });
+        let kept = kept.unwrap_or_else(|why| Kept { saved: Some(Err(why)), copied: None, small: None });
         settle(s, shot, kept, after, tx);
     });
 }
@@ -126,11 +131,15 @@ fn settle(s: &mut App, shot: Shot, kept: Kept, after: After, tx: &mut Tx) {
         _ => None,
     };
     if let Some(why) = failed {
+        card::show(s, Says::warning("The screenshot wasn't saved", why.clone()).of(&shot.picture, None));
         s.shots.lost.push(shot);
         s.shots.why = why;
         s.shots.away = false;
         // Nobody may miss this one.
         return app::open(s);
+    }
+    if let Some((source, small)) = kept.small {
+        s.pictures.put(source, small);
     }
     let path = match kept.saved {
         Some(Ok(saved)) => {
@@ -235,23 +244,16 @@ pub fn chosen(s: &mut App, picked: chooser::Picked) {
     }
 }
 
-/// Takes a screenshot once the window is off the screen, which comes back after it.
+/// Takes a screenshot from a button in the window, which is on none.
 pub fn take_from_window(s: &mut App, kind: Kind, tx: &mut Tx) {
-    if s.jobs.window().is_none() || s.shots.due.is_some() {
+    if s.jobs.window().is_none() || std::mem::replace(&mut s.shots.away, true) {
         return;
     }
-    s.shots.due = Some((kind, tx.clock() + GONE));
-    s.shots.away = true;
-    tx.minimize();
-}
-
-/// Starts the capture that waited for the window.
-pub fn poll(s: &mut App, now: f64, tx: &mut Tx) {
-    let Some((kind, at)) = s.shots.due else { return };
-    if now < at {
-        return Wake::Capture.after(tx, at - now);
+    if s.settings.capture.delay == 0 {
+        return s.captures.take_without_us(kind);
     }
-    s.shots.due = None;
+    // The wait is for something in another app, which the window would be over.
+    tx.minimize();
     s.captures.take(kind);
 }
 
@@ -347,12 +349,12 @@ mod tests {
             (|| Some(Err("Another program is using the clipboard.".to_string())), After { edit: true, ..NOTHING });
         let mut rt = fake::window(fake::app());
         rt.update(|s, tx| {
-            settle(s, shot(), Kept { saved: None, copied: refused() }, After { copy: true, ..NOTHING }, tx)
+            settle(s, shot(), Kept { saved: None, copied: refused(), small: None }, After { copy: true, ..NOTHING }, tx)
         });
         assert_eq!(rt.state.shots.lost.len(), 1, "a copy that failed is all there was");
         // An editor with marks in it takes no other: that one goes to a file.
         let mut rt = fake::window(fake::editing(Tool::Arrow, None));
-        rt.update(|s, tx| settle(s, shot(), Kept { saved: None, copied: None }, only_edit, tx));
+        rt.update(|s, tx| settle(s, shot(), Kept { saved: None, copied: None, small: None }, only_edit, tx));
         assert_eq!(rt.state.shots.saving, 1);
         // A text was asked for and there's none: the picture is copied.
         let mut rt = fake::window(fake::app());

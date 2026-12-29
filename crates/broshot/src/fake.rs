@@ -468,7 +468,8 @@ pub fn app() -> App {
     s.standing = Some(std::array::from_fn(|_| vec![Standing::Works]));
     s.library.pretend(shelf(SHOTS.len()), (0, 0));
     for entry in entries(SHOTS.len()) {
-        s.pictures.pretend(entry.path, entry.modified, &DRAWN[entry.id as usize - 1].0);
+        let small = crate::pictures::small(&DRAWN[entry.id as usize - 1].0);
+        s.pictures.put((entry.path, entry.modified), small);
     }
     s
 }

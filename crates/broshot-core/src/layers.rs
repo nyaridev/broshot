@@ -23,6 +23,12 @@ fn darken(from: &[u8], to: &mut [u8], share: u16) {
 }
 
 // ── Public API ────────────────────────────
+/// Blue, green, red to red, green, blue, or back.
+pub fn upright(mut picture: Picture) -> Picture {
+    picture.rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
+    picture
+}
+
 pub fn copy(from: &Picture, to: &mut Picture, part: Area) {
     rows(from, to, part, |from, to| to.copy_from_slice(from));
 }

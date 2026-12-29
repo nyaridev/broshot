@@ -406,6 +406,7 @@ impl Overlay {
         unsafe { ShowWindow(window, SW_SHOWNA) };
         on_top(window);
         fill(window, &shown.paint.shown);
+        shown.comes = fades.then(Instant::now);
         SHOWN.set(Some(shown));
         #[cfg(test)]
         super::measure::opened();
@@ -419,11 +420,6 @@ impl Overlay {
                 SetForegroundWindow(window);
             }
         }
-        SHOWN.with_borrow_mut(|shown| {
-            if let Some(shown) = shown {
-                shown.comes = fades.then(Instant::now);
-            }
-        });
         Ok(Overlay(window))
     }
 

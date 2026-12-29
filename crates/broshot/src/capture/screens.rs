@@ -6,7 +6,7 @@
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
-use broshot_core::{Area, Picture};
+use broshot_core::{Area, Picture, layers};
 use windows_sys::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
@@ -279,8 +279,8 @@ pub fn freeze(pointer: bool) -> Result<Frozen, String> {
 
 impl Frozen {
     /// A made-up desktop from a picture file, one screen at 100%, for tests: nothing of the real one is taken.
-    pub fn pretend(mut picture: Picture) -> Frozen {
-        picture.rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
+    pub fn pretend(picture: Picture) -> Frozen {
+        let picture = layers::upright(picture);
         let screen = Screen { area: picture.area(), scale: 1.0, rate: USUAL_RATE, name: String::new(), hdr: None };
         Frozen { picture, at: (0, 0), screens: vec![screen] }
     }

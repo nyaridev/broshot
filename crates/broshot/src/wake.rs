@@ -9,7 +9,6 @@ use iro_ui::rune::{Tx, WakeKey};
 // ── Types ─────────────────────────────────
 #[derive(Clone, Copy)]
 pub enum Wake {
-    Capture,
     Card,
     Editor,
     Library,

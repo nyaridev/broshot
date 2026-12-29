@@ -338,7 +338,6 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     text_menu::poll(s, tx);
     menu::poll(s, tx);
     page::poll(s, tx);
-    shots::poll(s, now, tx);
     let found = library::poll(s, now, tx);
     editor::poll(s, now, tx);
     let unmarked = viewer::poll(s, now, tx);

@@ -23,6 +23,12 @@ selection has to open in under 150 ms over every monitor, at any mix of scales.
   animations off in Windows there's none.
 - **While it's open its thread goes first** (`THREAD_PRIORITY_TIME_CRITICAL`), Mirage waits before its next piece, and small
   pictures load at low priority.
+- **Its thread has no text input** (`ImmDisableIME`). Windows would get that ready each time the selection has the keyboard,
+  which held it up, unseen, for 2 seconds from the third one on.
+- **Broshot's window stays where it is** when a screenshot is asked for in it, and is left out of the picture
+  (`WDA_EXCLUDEFROMCAPTURE`), so nobody waits for it to leave. Only with a delay does it go, as that is for something in
+  another app.
+- **The card shows as soon as the picture is taken** and says "Saving…" until it's saved.
 - **GDI first.** It takes all monitors at once. **Desktop Duplication** takes over for a screen in HDR, which GDI washes
   out, and for one that comes back all black, as some full-screen games do. HDR is brought down to normal colors at the
   brightness Windows shows normal content with.

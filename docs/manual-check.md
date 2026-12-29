@@ -16,7 +16,8 @@ installer. Run it before a release, and after a change to the part it covers. `s
 - [ ] The full screen is the one with the pointer. The last area is the same area again.
 - [ ] With "Show the mouse pointer" the pointer is there, at the right place and size.
 - [ ] After a delay of 5 seconds an open menu is on the picture.
-- [ ] From the Capture page the window is out of the way in time, and comes back.
+- [ ] From the Capture page the window isn't on the picture and stays where it is. With a delay it goes, and comes back.
+- [ ] After every kind of screenshot the card is there at once, also several times in a row.
 - [ ] **HDR on:** colors are as on the screen, not washed out.
 - [ ] **A game in full screen,** exclusive and borderless: the picture isn't black. Note what the game does when the
       selection opens.

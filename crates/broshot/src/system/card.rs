@@ -92,7 +92,8 @@ fn pretend(c: &mut Card, theme: Theme, warning: bool) {
 }
 
 fn fill(c: &mut Card, says: Says) {
-    if let Some(picture) = &says.picture {
+    let shown = c.says.as_ref().and_then(|says| says.picture.as_ref());
+    if let Some(picture) = says.picture.as_ref().filter(|new| shown.is_none_or(|shown| !Arc::ptr_eq(shown, new))) {
         // Twice as many as points, for a sharp screen.
         let small = picture.fitted(PICTURE.0 as u32 * 2, PICTURE.1 as u32 * 2);
         c.pixels.set(small.width, small.height, small.rgba);
