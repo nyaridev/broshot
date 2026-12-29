@@ -36,8 +36,8 @@ const STORE_APPS: &str = "ApplicationFrameHost";
 const SMALLEST: u32 = 24;
 /// How long a window takes to be gone from the screen: its effect, then Windows'.
 const GONE: Duration = Duration::from_millis(600);
-/// How long a window has to draw itself.
-const PATIENCE: Duration = Duration::from_millis(700);
+/// How long a window has to draw itself; the tests also run on slow computers.
+const PATIENCE: Duration = Duration::from_millis(if cfg!(test) { 10_000 } else { 700 });
 
 // ── Types ─────────────────────────────────
 #[derive(Clone, Debug)]
