@@ -82,7 +82,7 @@ pub struct Capture {
     pub guides: Guides,
 }
 
-/// The lines in the magnifier that cross at the pixel under the pointer.
+/// The lines that cross at the pointer while an area is selected, over the screen and in the magnifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Guides {

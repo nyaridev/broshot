@@ -65,6 +65,8 @@ struct Glass {
 struct Drawn {
     /// The marked part, and how wide the line around it is.
     marked: Option<(Area, i32)>,
+    /// The lines through the pointer, across its screen and down.
+    guides: Option<[Area; 2]>,
     /// The magnifier and the pixel in its middle.
     glass: Option<(Area, Point)>,
     size: Option<Area>,
@@ -144,6 +146,12 @@ fn without(area: Area, other: Area) -> impl Iterator<Item = Area> {
 /// The line around a marked part, `wide` pixels outside it, so not a pixel of it is hidden.
 fn ring((marked, wide): (Area, i32)) -> impl Iterator<Item = Area> {
     without(grown(marked, wide), marked)
+}
+
+/// Two lines that cross at the pointer, from edge to edge of its screen. A wide one has the pointer's pixel in its middle.
+fn guides((x, y): Point, screen: Area, wide: i32) -> [Area; 2] {
+    let (before, wide) = ((wide - 1) / 2, wide.unsigned_abs());
+    [Area { y: y - before, height: wide, ..screen }, Area { x: x - before, width: wide, ..screen }]
 }
 
 /// Where something was and where it is now: one part when they touch, as most moves are short.
@@ -274,6 +282,11 @@ impl Paint {
     /// Draws `part` anew: the frozen picture, and over it all there is now.
     fn compose(&mut self, part: Area) {
         layers::dim(&self.bright, &mut self.shown, part, DIM);
+        for line in self.now.guides.into_iter().flatten().filter_map(|line| line.within(part)) {
+            let [r, g, b] = self.ink.guides.color;
+            layers::fill(&mut self.shown, line, [b, g, r, 255]);
+        }
+        // Over the lines: what's marked shows as it will be taken.
         if let Some(marked) = self.now.marked {
             if let Some(inside) = marked.0.within(part) {
                 layers::copy(&self.bright, &mut self.shown, inside);
@@ -306,6 +319,8 @@ impl Paint {
             let glass = self.glass.take().filter(|glass| glass.scale == scale);
             let glass = self.glass.insert(glass.unwrap_or_else(|| Glass::new(&self.ink, scale)));
             now.glass = Some((glass.place(select.pointer, screen), select.pointer));
+            let wide = (scale * self.ink.guides.width as f32).round().max(1.0) as i32;
+            now.guides = self.ink.guides.on.then(|| guides(select.pointer, screen, wide));
         }
         let (mut other_size, mut other_hint) = (false, false);
         if let Some((marked, _)) = marked {
@@ -331,6 +346,12 @@ impl Paint {
             match (before.marked, now.marked) {
                 (Some((a, _)), Some((b, _))) => parts.extend(without(a, b).chain(without(b, a))),
                 (a, b) => parts.extend(a.into_iter().chain(b).map(|(area, _)| area)),
+            }
+        }
+        for at in 0..2 {
+            let [before, now] = [before.guides, now.guides].map(|lines| lines.map(|lines| lines[at]));
+            if before != now {
+                moved(before, now, &mut parts);
             }
         }
         if before.glass != now.glass {
@@ -415,6 +436,23 @@ pub mod tests {
         assert_eq!((red(guides, 1.0), red(guides, 2.0)), (3, 6));
         assert_eq!(red(Guides { width: 1, ..guides }, 1.0), 1);
         assert_eq!(red(Guides { on: false, ..guides }, 1.0), 0);
+        // On the whole screen too, but not over what's marked.
+        let mut ink = Ink::new(false);
+        ink.guides = Guides { width: 1, ..guides };
+        let mut paint = Paint::new(desktop.clone(), ink);
+        let mut select = select.clone();
+        paint.draw(&select, 1.0);
+        let red = [0, 0, 255, 255];
+        for (x, y) in [(0, 400), (1199, 400), (600, 0), (600, 799)] {
+            assert_eq!(paint.shown.pixel(x, y), red, "{x}, {y}");
+        }
+        assert_ne!(paint.shown.pixel(0, 401), red);
+        select.hear(Input::Press);
+        select.hear(Input::Move((300, 200)));
+        paint.draw(&select, 1.0);
+        assert_eq!((paint.shown.pixel(0, 200), paint.shown.pixel(300, 799)), (red, red));
+        assert_eq!(paint.shown.pixel(450, 200), desktop.pixel(450, 200), "the marked part's edge");
+        assert_ne!(paint.shown.pixel(600, 0), red, "gone from where it was");
         assert_eq!(Guides::default().color, theme::MARK, "as everything else that's marked, until it's changed");
     }
 
@@ -451,14 +489,19 @@ pub mod tests {
             |select: &Select| paint.draw(select, 1.5).iter().map(|part| part.width * part.height).sum::<u32>();
         select.hear(Input::Move((1925, 1084)));
         let moved = pixels(&select);
-        assert!(moved < glass * 11 / 10, "{moved}: only the magnifier, not the line at the bottom");
+        // Each line is three pixels wide, and is drawn where it was and where it is.
+        let lines = 2 * 3 * (3840 + 2160);
+        assert!(
+            moved < glass * 11 / 10 + lines,
+            "{moved}: only the magnifier and the lines, not the words at the bottom"
+        );
         assert_eq!(pixels(&select), 0, "nothing moved");
         select.hear(Input::Press);
         select.hear(Input::Move((3400, 1900)));
         pixels(&select);
         select.hear(Input::Move((3406, 1905)));
         let drawn = pixels(&select);
-        assert!(drawn < 1475 * 816 / 10, "{drawn}: only the edges of the marked part, not all of it");
+        assert!(drawn < 1475 * 816 / 10 + lines, "{drawn}: only the edges of the marked part, not all of it");
     }
 
     /// `BROSHOT_PICTURES=<folder> cargo test -p broshot pictures_of_the_selection -- --ignored`

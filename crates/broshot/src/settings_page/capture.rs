@@ -1,5 +1,5 @@
-//! Capture: the hotkeys, how a screenshot is taken: the wait before it, the pointer, and which screens; and how the
-//! magnifier looks.
+//! Capture: the hotkeys, how a screenshot is taken: the wait before it, the pointer, and which screens; and the lines
+//! that help to select an area.
 
 // ── Imports ───────────────────────────────
 use broshot_core::settings::{LONGEST_DELAY, WIDEST_GUIDE};
@@ -13,10 +13,10 @@ use crate::parts::swatches::{COLORS, swatches};
 use crate::{hotkeys, motion};
 
 // ── Private helpers ───────────────────────
-/// The magnifier that shows while an area is selected.
-fn zoom(s: &App, look: &Look) -> El {
+/// What helps to select an area to the pixel.
+fn selecting(s: &App, look: &Look) -> El {
     let now = s.settings.capture.guides;
-    let lines = ("Helper lines", "Two lines that cross at the pixel under the pointer.");
+    let lines = ("Helper lines", "They cross at the pointer, over the screen and in the zoomed preview.");
     let lines = switch(look, true, lines, now.on, |s| s.settings.capture.guides.on = !s.settings.capture.guides.on);
     let how = now.on.then(|| {
         let picked = COLORS.iter().position(|(_, color)| color[..3] == now.color);
@@ -34,7 +34,7 @@ fn zoom(s: &App, look: &Look) -> El {
         });
         col().w_full().child(color.build(look)).child(width.build(look))
     });
-    card(look, "Zoomed preview", None, None, vec![lines, motion::fold(look, "guides", how)])
+    card(look, "Selecting an area", None, None, vec![lines, motion::fold(look, "guides", how)])
 }
 
 // ── Public API ────────────────────────────
@@ -55,5 +55,5 @@ pub fn cards(s: &App, look: &Look) -> Vec<El> {
         s.settings.capture.all_screens = !s.settings.capture.all_screens;
     });
     let taking = card(look, "Taking a screenshot", None, None, vec![delay, pointer, all]);
-    vec![hotkeys::card(s, look), taking, zoom(s, look)]
+    vec![hotkeys::card(s, look), taking, selecting(s, look)]
 }
