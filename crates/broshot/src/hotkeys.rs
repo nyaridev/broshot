@@ -105,7 +105,8 @@ fn hotkey(s: &App, look: &Look, kind: Kind, at: usize) -> El {
         }
         None => words(look, "Add keys", "--iro-text-sm", "--iro-fg-2"),
     };
-    let inside = motion::swap(look, if waits { "waits" } else { "keys" }, inside);
+    let inside =
+        motion::swap(look, if waits { "waits".into() } else { format!("keys-{name}") }, inside).animated_changes();
     let height = px(look, "--iro-control-md");
     let shape = row().h(height).min_w(LEAST).px(px(look, "--iro-space-3")).items_center().justify_center();
     let edge = Some(if waits { "--iro-focus" } else { "--iro-line-strong" });
@@ -165,8 +166,11 @@ fn line(s: &App, look: &Look, kind: Kind) -> El {
     let shown = if adding || count == 0 { count + 1 } else { count };
     let control = |_: &Rc<Computed>| {
         let small = px(look, "--iro-space-2");
+        // Each is at once where it belongs and as wide as its keys. Only what's in it fades: gliding there, its background
+        // comes apart from the keys.
         let keys = (0..shown).map(|at| motion::swap(look, key(kind, at), hotkey(s, look, kind, at)));
-        row().w_full().flex_wrap().gap(small).py(small).justify_end().children(keys)
+        let keys = row().w_full().flex_wrap().gap(small).py(small).justify_end().children(keys);
+        keys.instant_changes()
     };
     let item = ListItem::new(kind.name()).description(kinds::about(kind, s.settings.capture.all_screens));
     let item = item.start(move |_| kinds::glyph(&toned(look, "--iro-fg-2"), kind, 18.0)).actions(control);
