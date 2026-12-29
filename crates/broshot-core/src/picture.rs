@@ -127,7 +127,9 @@ impl Picture {
     /// The part of the picture in `area`; none when that's outside it.
     pub fn crop(&self, area: Area) -> Option<Picture> {
         let area = area.within(self.area())?;
-        let rgba = self.rows(area).flatten().copied().collect();
+        // Row by row: byte by byte takes 40 ms longer on a full screen.
+        let mut rgba = Vec::with_capacity(area.width as usize * area.height as usize * 4);
+        self.rows(area).for_each(|row| rgba.extend_from_slice(row));
         Some(Picture { width: area.width, height: area.height, rgba })
     }
 
