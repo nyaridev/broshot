@@ -47,7 +47,7 @@ and objects in them. Mirage reads them on the user's PC. Why it's built this way
 7. **Only tags added or removed by hand live in the catalog alone.** Anything else in it has to be found again from the
    files.
 8. **iro-ui's clean style, light and dark.** Every color and size comes from its tokens (`theme.rs`), every control
-   from its components. Only the dialog that changes a preset has stronger edges (`sheet.rs`); keep them out of the rest. What marks something on a picture is `theme::MARK`, as the
+   from its components. Only the dialog that changes a preset has lighter fields (`sheet.rs`); keep them out of the rest. What marks something on a picture is `theme::MARK`, as the
    look's own black or white can't be seen there.
 9. **One long list per window.** This Rune draws wrongly with two virtual lists in one.
 10. **Rune's revision is the one iro-ui names.** Change both together in `Cargo.toml`.
