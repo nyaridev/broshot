@@ -57,11 +57,7 @@ The mark in `assets/brand/` is a stand-in until there's a real one. Replace it w
 
 ## Releasing
 
-A `v*` tag builds a draft release with the installer and its signature. `Cargo.toml` carries the version. The first
-release needs the owner's key:
-
-1. The owner runs `node scripts/sign-release.mjs new-key <file outside this repo>`, keeps that file safe, and puts the line
-   it prints in `crates/broshot/src/release.rs` in place of `None => None,`.
-2. The file's text becomes the repo's `SIGNING_KEY` secret on GitHub.
+A `v*` tag builds a draft release with the installer and its signature. `Cargo.toml` carries the version. Releases
+are signed with the owner's key: the repo's `SIGNING_KEY` secret and a file they keep.
 
 Losing the key strands every installed copy. Agents never make, read or upload it.

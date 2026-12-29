@@ -2,10 +2,10 @@
   "name": "Broshot",
   "kind": "app",
   "stack": ["Rust", "Rune", "iro-ui", "Mirage"],
-  "owner": "local",
-  "status": "prototyping",
+  "owner": "nyaridev",
+  "status": "released",
   "description": "Takes screenshots, saves them your way, and finds them again by the text and objects in them.",
-  "tags": ["desktop", "rust", "ai"],
+  "tags": ["public", "desktop", "rust", "ai"],
   "tracks": [
     {
       "name": "First version",
