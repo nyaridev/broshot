@@ -2,6 +2,7 @@
 //! every step can be undone; the saved picture has them drawn in, and what a blur covers is gone from it for good.
 
 // ── Imports ───────────────────────────────
+use crate::shapes::{self, Shape, from_line};
 use crate::text::{Fonts, blend};
 use crate::{Area, Picture};
 
@@ -18,10 +19,36 @@ pub type Point = (f32, f32);
 /// Something drawn on the picture, in the original's pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mark {
-    Arrow { from: Point, to: Point, color: [u8; 4], width: f32 },
-    Box { from: Point, to: Point, color: [u8; 4], width: f32 },
-    Text { at: Point, words: String, color: [u8; 4], size: f32 },
-    Blur { from: Point, to: Point },
+    Arrow {
+        from: Point,
+        to: Point,
+        color: [u8; 4],
+        width: f32,
+    },
+    Shape {
+        shape: Shape,
+        from: Point,
+        to: Point,
+        color: [u8; 4],
+        width: f32,
+        filled: bool,
+    },
+    /// A line drawn by hand, through the points the pointer was seen at.
+    Pen {
+        points: Vec<Point>,
+        color: [u8; 4],
+        width: f32,
+    },
+    Text {
+        at: Point,
+        words: String,
+        color: [u8; 4],
+        size: f32,
+    },
+    Blur {
+        from: Point,
+        to: Point,
+    },
 }
 
 /// The marks and the crop as they are now.
@@ -64,14 +91,6 @@ fn shape(picture: &mut Picture, bounds: [f32; 4], color: [u8; 4], away: impl Fn(
     }
 }
 
-/// How far a point is from a line between two others.
-fn from_line(p: Point, a: Point, b: Point) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let along = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy).max(f32::EPSILON);
-    let along = along.clamp(0.0, 1.0);
-    (p.0 - a.0 - along * dx).hypot(p.1 - a.1 - along * dy)
-}
-
 /// An arrow as one shape: a line that ends in a triangle whose tip is at `to`.
 fn arrow(picture: &mut Picture, from: Point, to: Point, color: [u8; 4], width: f32) {
     let long = (to.0 - from.0).hypot(to.1 - from.1);
@@ -93,19 +112,6 @@ fn arrow(picture: &mut Picture, from: Point, to: Point, color: [u8; 4], width: f
         let slope = half / head;
         let triangle = ((side - back * slope) / slope.hypot(1.0)).max(back - head);
         line.min(triangle)
-    });
-}
-
-fn frame(picture: &mut Picture, from: Point, to: Point, color: [u8; 4], width: f32) {
-    let [left, top, right, bottom] = boxed(from, to);
-    let half = width / 2.0;
-    let (middle, reach) = (((left + right) / 2.0, (top + bottom) / 2.0), ((right - left) / 2.0, (bottom - top) / 2.0));
-    // Round corners, as thick as the line outside and none inside.
-    let grown = [left - half, top - half, right + half, bottom + half];
-    shape(picture, grown, color, |p| {
-        let (x, y) = ((p.0 - middle.0).abs() - reach.0, (p.1 - middle.1).abs() - reach.1);
-        let outside = x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0);
-        outside.abs() - half
     });
 }
 
@@ -144,8 +150,12 @@ impl Mark {
             Mark::Arrow { from, to, color, width } => {
                 Mark::Arrow { from: at(from), to: at(to), color, width: (width * share).max(1.0) }
             }
-            Mark::Box { from, to, color, width } => {
-                Mark::Box { from: at(from), to: at(to), color, width: (width * share).max(1.0) }
+            Mark::Shape { shape, from, to, color, width, filled } => {
+                Mark::Shape { shape, from: at(from), to: at(to), color, width: (width * share).max(1.0), filled }
+            }
+            Mark::Pen { points, color, width } => {
+                let points = points.into_iter().map(at).collect();
+                Mark::Pen { points, color, width: (width * share).max(1.0) }
             }
             Mark::Text { at: from, words, color, size } => {
                 Mark::Text { at: at(from), words, color, size: size * share }
@@ -159,7 +169,12 @@ impl Mark {
         let at = |p: Point| (p.0 + by.0, p.1 + by.1);
         match self.clone() {
             Mark::Arrow { from, to, color, width } => Mark::Arrow { from: at(from), to: at(to), color, width },
-            Mark::Box { from, to, color, width } => Mark::Box { from: at(from), to: at(to), color, width },
+            Mark::Shape { shape, from, to, color, width, filled } => {
+                Mark::Shape { shape, from: at(from), to: at(to), color, width, filled }
+            }
+            Mark::Pen { points, color, width } => {
+                Mark::Pen { points: points.into_iter().map(at).collect(), color, width }
+            }
             Mark::Text { at: from, words, color, size } => Mark::Text { at: at(from), words, color, size },
             Mark::Blur { from, to } => Mark::Blur { from: at(from), to: at(to) },
         }
@@ -172,7 +187,8 @@ impl Mark {
                 let ([left, top, right, bottom], half) = (boxed(*from, *to), width * 2.0);
                 [left - half, top - half, right + half, bottom + half]
             }
-            Mark::Box { from, to, .. } | Mark::Blur { from, to } => boxed(*from, *to),
+            Mark::Shape { from, to, .. } | Mark::Blur { from, to } => boxed(*from, *to),
+            Mark::Pen { points, .. } => shapes::bounds(points),
             Mark::Text { at, words, size, .. } => {
                 let (width, height) = fonts.measure(words, *size);
                 [at.0, at.1, at.0 + width, at.1 + height]
@@ -186,11 +202,13 @@ impl Mark {
         let near = p.0 >= left - reach && p.1 >= top - reach && p.0 <= right + reach && p.1 <= bottom + reach;
         match self {
             Mark::Arrow { from, to, width, .. } => from_line(p, *from, *to) <= width * 1.5 + reach,
-            // Only its line: what's in the box can have marks of its own.
-            Mark::Box { width, .. } => {
-                let edge = (p.0 - left).abs().min((p.0 - right).abs()).min((p.1 - top).abs()).min((p.1 - bottom).abs());
-                near && edge <= width / 2.0 + reach
+            // Of an empty one only its line: what's in it can have marks of its own.
+            Mark::Shape { shape, from, to, width, filled, .. } => {
+                let line = shape.line(*from, *to);
+                let within = *filled && shape.closed() && shapes::holds(&line, p);
+                within || shapes::from_points(p, &line) <= width / 2.0 + reach
             }
+            Mark::Pen { points, width, .. } => shapes::from_points(p, points) <= width / 2.0 + reach,
             _ => near,
         }
     }
@@ -215,7 +233,10 @@ impl Marks {
         for mark in &self.marks {
             match mark.scaled(share) {
                 Mark::Arrow { from, to, color, width } => arrow(&mut picture, from, to, color, width),
-                Mark::Box { from, to, color, width } => frame(&mut picture, from, to, color, width),
+                Mark::Shape { shape, from, to, color, width, filled } => {
+                    shape.draw(&mut picture, (from, to), width, filled, color);
+                }
+                Mark::Pen { points, color, width } => shapes::pen(&mut picture, &points, width, color),
                 Mark::Text { at, words, color, size } => fonts.draw(&mut picture, &words, at, size, color),
                 Mark::Blur { .. } => {}
             }
@@ -281,9 +302,23 @@ mod tests {
         Marks { marks: vec![mark], crop: None }.finish(&Picture::filled(100, 100, WHITE), &fonts())
     }
 
+    fn boxed(filled: bool) -> Mark {
+        Mark::Shape { shape: Shape::Box, from: (80.0, 70.0), to: (20.0, 30.0), color: RED, width: 4.0, filled }
+    }
+
+    #[test]
+    fn a_filled_shape_is_picked_by_its_inside_and_an_empty_one_by_its_line() {
+        let hit = |filled: bool, p: Point| boxed(filled).hit(p, &fonts(), 3.0);
+        assert!(hit(false, (21.0, 50.0)) && !hit(false, (50.0, 50.0)));
+        assert!(hit(true, (50.0, 50.0)) && !hit(true, (10.0, 50.0)));
+        let pen = Mark::Pen { points: vec![(10.0, 10.0), (50.0, 10.0), (50.0, 50.0)], color: RED, width: 4.0 };
+        assert!(pen.hit((30.0, 12.0), &fonts(), 3.0) && !pen.hit((20.0, 40.0), &fonts(), 3.0));
+        assert_eq!(pen.moved((5.0, 1.0)).bounds(&fonts()), [15.0, 11.0, 55.0, 51.0]);
+    }
+
     #[test]
     fn a_box_leaves_its_inside_alone() {
-        let picture = drawn(Mark::Box { from: (80.0, 70.0), to: (20.0, 30.0), color: RED, width: 4.0 });
+        let picture = drawn(boxed(false));
         assert_eq!((picture.pixel(20, 50), picture.pixel(50, 69)), (RED, RED));
         assert_eq!((picture.pixel(50, 50), picture.pixel(10, 50)), (WHITE, WHITE));
     }
@@ -356,7 +391,8 @@ mod tests {
         let (fonts, at) = (fonts(), |x, y| (x, y));
         let arrow = Mark::Arrow { from: at(0.0, 0.0), to: at(100.0, 100.0), color: RED, width: 4.0 };
         assert!(arrow.hit((50.0, 52.0), &fonts, 2.0) && !arrow.hit((80.0, 20.0), &fonts, 2.0));
-        let frame = Mark::Box { from: at(10.0, 10.0), to: at(90.0, 90.0), color: RED, width: 4.0 };
+        let (shape, filled) = (Shape::Box, false);
+        let frame = Mark::Shape { shape, from: at(10.0, 10.0), to: at(90.0, 90.0), color: RED, width: 4.0, filled };
         assert!(frame.hit((10.0, 50.0), &fonts, 2.0) && !frame.hit((50.0, 50.0), &fonts, 2.0));
         assert!(Mark::Blur { from: at(10.0, 10.0), to: at(90.0, 90.0) }.hit((50.0, 50.0), &fonts, 0.0));
         assert_eq!(frame.moved((5.0, -5.0)).bounds(&fonts), [15.0, 5.0, 95.0, 85.0]);

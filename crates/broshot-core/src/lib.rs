@@ -10,6 +10,7 @@ pub mod picture;
 pub mod save;
 pub mod search;
 pub mod settings;
+pub mod shapes;
 pub mod tags;
 pub mod text;
 

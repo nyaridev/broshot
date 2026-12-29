@@ -3,7 +3,8 @@
 - Broshot takes screenshots on Windows 10 and 11: an area, a window, the full screen, or the last area again.
 - It saves them where you want, with a subfolder for each year, month or app if you like.
 - It finds them again by the text and the objects in them, without sending anything off your PC.
-- An editor crops, points, writes and blurs. The original stays unless you replace it.
+- An editor crops, draws, writes and blurs, with arrows and shapes, empty or filled. The original stays unless you
+  replace it.
 
 For example, press **Print Screen** and drag over an invoice in Firefox. With the name `{year}/{month}/{app}_{time}`, the
 file is `2026/12/Firefox_14-05-09.png` in your folder. A few seconds later a search for `faktura` finds it, and so does
@@ -35,6 +36,7 @@ There's no release yet. To build the installer:
 3. In the selection, drag with the mouse, fine-tune with the arrow keys, and cancel with Escape.
 4. A small card says where the picture went. On the **Capture** page, tick what happens to the next one: **Save to** a
    place, **Add to clipboard**, **Add its text to clipboard**, or **Open in the editor**.
+5. In the editor, pick what to draw above the picture. Shift makes a shape as wide as it's high.
 
 **Places to save** each have a file name, a file type (PNG, JPG or WebP) with its quality, and a folder of their own if you
 like. Pick one under **Save to**, or **Ask each time**; the pencil changes it. Names and subfolders are picked

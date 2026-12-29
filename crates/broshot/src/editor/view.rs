@@ -2,11 +2,12 @@
 
 // ── Imports ───────────────────────────────
 use broshot_core::Area;
+use broshot_core::shapes::Shape;
 use iro_ui::rune::{Color, Cursor, Drag, El, Icon, SurfaceFit, Tx, col, el, row};
 use iro_ui::style::Look;
 use iro_ui::{
-    Button, CropBox, CropRect, EmptyState, IconButton, IconSize, Segmented, SegmentedOption, SegmentedSize, Size,
-    Spinner, TextField, Variant, icons,
+    Button, Checkbox, CropBox, CropRect, EmptyState, IconButton, IconSize, Segmented, SegmentedOption, SegmentedSize,
+    Size, Spinner, TextField, Variant, icons,
 };
 
 use super::{SIZES, State, TYPING, Tool, copy, leave, save, with};
@@ -17,13 +18,21 @@ use crate::shell::{Confirm, center};
 use crate::theme::{color, mark as mark_color, px, words};
 
 // ── Constants ─────────────────────────────
-const TOOLS: [(Tool, &str, &Icon); 6] = [
+const TOOLS: [(Tool, &str, &Icon); 7] = [
     (Tool::Move, "Move", &icons::CURSOR),
     (Tool::Crop, "Crop", &icons::CROP),
     (Tool::Arrow, "Arrow", &icons::ARROW_UP_RIGHT),
-    (Tool::Box, "Box", &icons::SQUARE),
+    (Tool::Shape, "Shape", &icons::SHAPES),
+    (Tool::Draw, "Draw", &icons::PENCIL),
     (Tool::Text, "Text", &icons::TYPE),
     (Tool::Blur, "Blur", &icons::DROPLETS),
+];
+const SHAPES: [(Shape, &str, &Icon); 5] = [
+    (Shape::Box, "Box", &icons::SQUARE),
+    (Shape::Circle, "Circle", &icons::CIRCLE),
+    (Shape::Triangle, "Triangle", &icons::TRIANGLE),
+    (Shape::Diamond, "Diamond", &icons::DIAMOND),
+    (Shape::Line, "Line", &icons::MINUS),
 ];
 /// Under this width of the window, in points, the tools show without their names.
 const NARROW: f32 = 900.0;
@@ -37,12 +46,46 @@ fn hint(tool: Tool) -> &'static str {
         Tool::Move => "Press a mark to move it. Delete takes it away.",
         Tool::Crop => "Drag the edges to keep only a part.",
         Tool::Blur => "Drag over what nobody should read. It can't be brought back from the saved picture.",
-        Tool::Arrow | Tool::Box | Tool::Text => "",
+        Tool::Arrow | Tool::Shape | Tool::Draw | Tool::Text => "",
     }
 }
 
+/// How what's drawn next looks: its shape, color and thickness, and whether it's filled and see-through.
+fn looks(look: &Look, editor: &State, narrow: bool) -> Vec<El> {
+    let shape = (editor.tool == Tool::Shape).then(|| {
+        let shapes = SHAPES.map(|(_, name, icon)| SegmentedOption::icon_only(name, icon, name));
+        let now = SHAPES.iter().find(|(shape, ..)| *shape == editor.shape).map_or("", |(_, name, _)| name);
+        let shapes = Segmented::new("shapes", &shapes, now).size(SegmentedSize::Sm).label("Shape");
+        let shapes = shapes.on_pick(|s: &mut App, picked: &str| {
+            if let Some((shape, ..)) = SHAPES.iter().find(|(_, name, _)| *name == picked) {
+                with(s, |editor| editor.shape = *shape);
+            }
+        });
+        shapes.build(look)
+    });
+    let colors = swatches(look, "Color", Some(editor.color), |s, at| with(s, |editor| editor.color = at)).key("colors");
+    let closed = editor.tool == Tool::Shape && editor.shape.closed();
+    let sizes = SIZES.map(|(name, _)| SegmentedOption::new(name, if narrow { &name[..1] } else { name }));
+    let sizes = Segmented::new("sizes", &sizes, SIZES[editor.size].0).size(SegmentedSize::Sm).label("Size");
+    // A filled shape has no line to be thick.
+    let sizes = sizes.disabled(closed && editor.filled).on_pick(|s: &mut App, picked: &str| {
+        if let Some(at) = SIZES.iter().position(|(name, _)| *name == picked) {
+            with(s, |editor| editor.size = at);
+        }
+    });
+    let filled = closed.then(|| {
+        let filled = Checkbox::new(editor.filled).key("filled").label("Filled");
+        filled.on_toggle(|s: &mut App| with(s, |editor| editor.filled = !editor.filled)).build(look)
+    });
+    let clear = (editor.tool != Tool::Text).then(|| {
+        let clear = Checkbox::new(editor.clear).key("see-through").label("See-through");
+        clear.on_toggle(|s: &mut App| with(s, |editor| editor.clear = !editor.clear)).build(look)
+    });
+    shape.into_iter().chain([colors, sizes.build(look)]).chain(filled).chain(clear).collect()
+}
+
 fn bar(look: &Look, editor: &State, narrow: bool) -> El {
-    let gap = px(look, "--iro-space-3");
+    let gap = px(look, if narrow { "--iro-space-2" } else { "--iro-space-3" });
     let icon = |icon: &'static Icon, label: &str| {
         IconButton::new(icon, label).size(IconSize::Md).key(format!("editor-{}", label.to_lowercase()))
     };
@@ -56,18 +99,10 @@ fn bar(look: &Look, editor: &State, narrow: bool) -> El {
             with(s, |editor| editor.pick(*tool));
         }
     });
-    let sizes = SIZES.map(|(name, _)| SegmentedOption::new(name, name));
-    let sizes = Segmented::new("sizes", &sizes, SIZES[editor.size].0).size(SegmentedSize::Sm).label("Size");
-    let sizes = sizes.on_pick(|s: &mut App, picked: &str| {
-        if let Some(at) = SIZES.iter().position(|(name, _)| *name == picked) {
-            with(s, |editor| editor.size = at);
-        }
-    });
     // The line under the tools is always there, or the picture would jump with every other tool.
     let more = row().w_full().h(px(look, "--iro-space-6") + px(look, "--iro-space-1")).gap(gap).items_center();
     let more = if hint(editor.tool).is_empty() {
-        let colors = swatches(look, "Color", Some(editor.color), |s, at| with(s, |editor| editor.color = at));
-        more.child(colors.key("colors")).child(sizes.build(look))
+        more.children(looks(look, editor, narrow))
     } else {
         more.child(words(look, hint(editor.tool), "--iro-text-sm", "--iro-fg-2").truncate().key("hint"))
     };
@@ -162,7 +197,10 @@ fn sheet(look: &Look, editor: &State) -> El {
     };
     let sheet =
         sheet.aspect_fit(size.0 / size.1).max_w(size.0).max_h(size.1).outline(1.0, 0.0, color(look, "--iro-line"));
-    let sheet = sheet.cursor(cursor).on_drag(|s: &mut App, d: &mut Drag, _: &mut Tx| with(s, |editor| editor.drag(d)));
+    let sheet = sheet.cursor(cursor).on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
+        let even = tx.mods().shift;
+        with(s, |editor| editor.drag(d, even));
+    });
     around.child(sheet.key("editor-sheet"))
 }
 

@@ -30,11 +30,11 @@ fn command(s: &mut App, letter: char, shift: bool, tx: &mut Tx) {
 
 #[test]
 fn a_drag_draws_where_it_was_made_and_can_be_undone() {
-    let mut rt = window(fake::editing(Tool::Box, None));
+    let mut rt = window(fake::editing(Tool::Shape, None));
     rt.frame(0.5);
     let before = marks(&rt).len();
     drag(&mut rt, (0.25, 0.5), (0.5, 0.75));
-    let Some(Mark::Box { from, to, .. }) = marks(&rt).last().cloned() else { panic!("no box") };
+    let Some(Mark::Shape { from, to, .. }) = marks(&rt).last().cloned() else { panic!("no box") };
     assert_eq!(marks(&rt).len(), before + 1);
     for (got, wanted) in [(from.0, 320.0), (from.1, 400.0), (to.0, 640.0), (to.1, 600.0_f32)] {
         assert!((got - wanted).abs() < 2.0, "{from:?} to {to:?}");
@@ -43,6 +43,48 @@ fn a_drag_draws_where_it_was_made_and_can_be_undone() {
     assert_eq!(marks(&rt).len(), before);
     rt.update(|s, tx| command(s, 'z', true, tx));
     assert_eq!(marks(&rt).len(), before + 1);
+    // A press alone draws nothing.
+    drag(&mut rt, (0.8, 0.8), (0.8, 0.8));
+    assert_eq!(marks(&rt).len(), before + 1);
+}
+
+#[test]
+fn a_shape_is_drawn_as_its_settings_say() {
+    let mut rt = window(fake::editing(Tool::Shape, None));
+    rt.frame(0.5);
+    rt.click_by_role("radio", "Circle");
+    rt.click("filled");
+    rt.click("see-through");
+    rt.frame(0.5);
+    drag(&mut rt, (0.25, 0.5), (0.5, 0.75));
+    let Some(Mark::Shape { shape, filled, color, .. }) = marks(&rt).last() else { panic!("no shape") };
+    assert_eq!((*shape, *filled, color[3]), (Shape::Circle, true, CLEAR));
+    // A line has nothing to fill, whatever the last shape was.
+    rt.click_by_role("radio", "Line");
+    rt.frame(0.5);
+    drag(&mut rt, (0.25, 0.5), (0.5, 0.75));
+    assert!(matches!(marks(&rt).last(), Some(Mark::Shape { shape: Shape::Line, filled: false, .. })));
+}
+
+#[test]
+fn a_line_by_hand_goes_where_the_pointer_went_and_may_end_where_it_began() {
+    let mut rt = window(fake::editing(Tool::Draw, None));
+    rt.frame(0.5);
+    let before = marks(&rt).len();
+    let ([x, y, w, h], _) = rt.presented("editor-sheet").expect("the picture shows");
+    let at = |across: f32, down: f32| (x + w * across, y + h * down);
+    let points = [(0.2, 0.2), (0.4, 0.2), (0.4, 0.4), (0.2, 0.2)].map(|(across, down)| at(across, down));
+    rt.pointer_move(points[0].0, points[0].1);
+    rt.pointer_down(points[0].0, points[0].1);
+    for (x, y) in points {
+        rt.pointer_move(x, y);
+        rt.frame(0.02);
+    }
+    rt.pointer_up(points[3].0, points[3].1);
+    rt.frame(0.02);
+    let Some(Mark::Pen { points, .. }) = marks(&rt).last() else { panic!("no line") };
+    assert_eq!((marks(&rt).len(), points.len()), (before + 1, 4));
+    assert!((points[2].0 - 512.0).abs() < 3.0 && (points[2].1 - 320.0).abs() < 3.0, "{points:?}");
     // A press alone draws nothing.
     drag(&mut rt, (0.8, 0.8), (0.8, 0.8));
     assert_eq!(marks(&rt).len(), before + 1);
@@ -101,7 +143,7 @@ fn a_crop_is_one_step_however_far_it_was_dragged() {
 
 #[test]
 fn a_picture_on_its_way_to_the_disk_stays_as_it_is() {
-    let mut s = fake::editing(Tool::Box, None);
+    let mut s = fake::editing(Tool::Shape, None);
     let before = s.editor.as_ref().unwrap().history.now.clone();
     s.editor.as_mut().unwrap().saving = true;
     with(&mut s, State::undo);

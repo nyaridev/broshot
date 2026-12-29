@@ -11,6 +11,7 @@ use broshot_core::library::{self, Library};
 use broshot_core::mirage::{Line, Object, Reading};
 use broshot_core::picture::Format;
 use broshot_core::settings::{self, After, Preset, Settings, Theme};
+use broshot_core::shapes::Shape;
 use broshot_core::tags::Rule;
 use broshot_core::{Area, Picture, names, save};
 use chrono::{Local, TimeZone};
@@ -115,10 +116,13 @@ pub const SCENES: &[Scene] = &[
     }),
     ("editor", |s| *s = editing(Tool::Arrow, None)),
     ("editor-dark", |s| *s = dark(editing(Tool::Arrow, None))),
+    ("editor-shapes", |s| *s = with_shapes()),
+    ("editor-shapes-dark", |s| *s = dark(with_shapes())),
+    ("editor-draw-dark", |s| *s = dark(editing(Tool::Draw, None))),
     ("editor-crop", |s| *s = editing(Tool::Crop, Some(CROP))),
     ("editor-cropped", |s| *s = dark(editing(Tool::Move, Some(CROP)))),
     ("editor-leaving", |s| {
-        *s = editing(Tool::Box, None);
+        *s = editing(Tool::Shape, None);
         s.editor.as_mut().unwrap().leaving = true;
     }),
     ("preset", |s| *s = editing_preset(1)),
@@ -523,13 +527,41 @@ pub fn editing(tool: Tool, crop: Option<Area>) -> App {
     let mut s = library();
     let red = [229, 57, 53, 255];
     let marks = vec![
-        Mark::Box { from: (104.0, 420.0), to: (560.0, 470.0), color: red, width: 5.0 },
+        Mark::Shape {
+            shape: Shape::Box,
+            from: (104.0, 420.0),
+            to: (560.0, 470.0),
+            color: red,
+            width: 5.0,
+            filled: false,
+        },
         Mark::Arrow { from: (820.0, 300.0), to: (580.0, 432.0), color: red, width: 6.0 },
         Mark::Text { at: (700.0, 240.0), words: "Pay this one".into(), color: red, size: 36.0 },
         Mark::Blur { from: (112.0, 214.0), to: (420.0, 256.0) },
     ];
     let path = format!("{FOLDER}/2026/06/Firefox_00000.png").into();
     s.editor = Some(editor::State::pretend(screenshot(0), path, marks, tool, crop));
+    s
+}
+
+/// Every shape, empty over filled over see-through, and a line by hand.
+fn with_shapes() -> App {
+    let mut s = editing(Tool::Shape, None);
+    let mut marks = Vec::new();
+    let shapes = [Shape::Box, Shape::Circle, Shape::Triangle, Shape::Diamond, Shape::Line];
+    let kinds = [([229, 57, 53, 255], false), ([33, 118, 255, 255], true), ([250, 190, 10, 90], true)];
+    for (row, (color, filled)) in kinds.into_iter().enumerate() {
+        for (column, shape) in shapes.into_iter().enumerate() {
+            let from = (90.0 + column as f32 * 220.0, 90.0 + row as f32 * 180.0);
+            let to = (from.0 + 170.0, from.1 + 130.0);
+            let filled = filled && shape.closed();
+            marks.push(Mark::Shape { shape, from, to, color, width: 6.0, filled });
+        }
+    }
+    let wave = |x: u8| (90.0 + f32::from(x) * 35.0, 690.0 + (f32::from(x) * 0.9).sin() * 40.0);
+    marks.push(Mark::Pen { points: (0..30).map(wave).collect(), color: [47, 158, 68, 255], width: 8.0 });
+    let path = format!("{FOLDER}/2026/06/Firefox_00000.png").into();
+    s.editor = Some(editor::State::pretend(screenshot(0), path, marks, Tool::Shape, None));
     s
 }
 

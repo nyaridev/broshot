@@ -1,4 +1,4 @@
-//! Editor: draws on a screenshot: arrows, boxes, text and blurs, and cuts it. The marks stay movable until it's saved, as a
+//! Editor: draws on a screenshot: arrows, shapes, lines by hand, text and blurs, and cuts it. The marks stay movable until it's saved, as a
 //! copy or over the original. What's shown is the picture as it will be saved, drawn smaller by the same code.
 
 mod view;
@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use broshot_core::catalog::Catalog;
 use broshot_core::edit::{History, Mark, Marks, Point};
+use broshot_core::shapes::Shape;
 use broshot_core::{Area, Picture, library as shelf, names, save};
 use chrono::{DateTime, Local};
 use iro_ui::CropBoxState;
@@ -28,8 +29,12 @@ const PREVIEW: (u32, u32) = (1920, 1200);
 /// How thick a line is on a picture 1000 pixels wide, and how large text is.
 pub const SIZES: [(&str, f32); 3] = [("Small", 3.0), ("Medium", 5.0), ("Large", 9.0)];
 const TEXT: f32 = 6.0;
+/// How much of a see-through mark covers the picture, of 255.
+const CLEAR: u8 = 90;
 /// A drag shorter than this, in points, is only a press.
 const PRESS: f32 = 4.0;
+/// How far apart the points of a line drawn by hand are at least, in points of the window.
+const STEP: f32 = 2.0;
 /// The text field, which gets the keyboard as a text is placed.
 pub const TYPING: &str = "mark-text";
 
@@ -41,7 +46,9 @@ pub enum Tool {
     Crop,
     #[default]
     Arrow,
-    Box,
+    Shape,
+    /// Draws a line by hand.
+    Draw,
     Text,
     Blur,
 }
@@ -68,6 +75,12 @@ pub struct State {
     tool: Tool,
     color: usize,
     size: usize,
+    shape: Shape,
+    filled: bool,
+    /// What's drawn shows the picture through it.
+    clear: bool,
+    /// Where the pointer was in the line that's being drawn by hand.
+    trail: Vec<Point>,
     /// The mark under the pointer while it's drawn.
     draft: Option<Mark>,
     /// The mark that's picked, and what it was when a drag took it.
@@ -102,6 +115,10 @@ impl State {
             tool: Tool::default(),
             color: 0,
             size: 1,
+            shape: Shape::default(),
+            filled: false,
+            clear: false,
+            trail: Vec::new(),
             draft: None,
             picked: None,
             held: None,
@@ -150,10 +167,15 @@ impl State {
 
     /// The mark between two points for the tool that's picked.
     fn mark(&self, from: Point, to: Point) -> Option<Mark> {
-        let (color, width) = (COLORS[self.color].1, self.width());
+        let [r, g, b, solid] = COLORS[self.color].1;
+        let (color, width) = ([r, g, b, if self.clear { CLEAR } else { solid }], self.width());
         match self.tool {
             Tool::Arrow => Some(Mark::Arrow { from, to, color, width }),
-            Tool::Box => Some(Mark::Box { from, to, color, width }),
+            Tool::Shape => {
+                let (shape, filled) = (self.shape, self.filled && self.shape.closed());
+                Some(Mark::Shape { shape, from, to, color, width, filled })
+            }
+            Tool::Draw => Some(Mark::Pen { points: self.trail.clone(), color, width }),
             Tool::Blur => Some(Mark::Blur { from, to }),
             Tool::Move | Tool::Crop | Tool::Text => None,
         }
@@ -200,12 +222,29 @@ impl State {
         !self.saving && (self.history.now != self.saved || typed)
     }
 
-    /// The pointer on the picture, in the original's pixels: `d` is a drag over all of it.
-    fn drag(&mut self, d: &Drag) {
+    /// The pointer on the picture, in the original's pixels: `d` is a drag over all of it. `even` makes a shape as wide as
+    /// it's high.
+    fn drag(&mut self, d: &Drag, even: bool) {
         let (width, height) = (self.original().width as f32, self.original().height as f32);
         let point = |x: f32, y: f32| (x / d.w.max(1.0) * width, y / d.h.max(1.0) * height);
-        let (from, to) = (point(d.start_x, d.start_y), point(d.x, d.y));
-        let far = d.dx.hypot(d.dy) >= PRESS;
+        let (from, mut to) = (point(d.start_x, d.start_y), point(d.x, d.y));
+        if even && self.tool == Tool::Shape && self.shape.closed() {
+            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+            let side = dx.abs().max(dy.abs());
+            to = (from.0 + side.copysign(dx), from.1 + side.copysign(dy));
+        }
+        let mut far = d.dx.hypot(d.dy) >= PRESS;
+        if self.tool == Tool::Draw {
+            if d.phase == Phase::Down {
+                self.trail = vec![from];
+            }
+            let step = STEP * width / d.w.max(1.0);
+            if self.trail.last().is_some_and(|last| (to.0 - last.0).hypot(to.1 - last.1) >= step) {
+                self.trail.push(to);
+            }
+            // It may end where it began.
+            far = self.trail.len() > 1;
+        }
         if d.cancelled {
             (self.draft, self.held) = (None, None);
             return;

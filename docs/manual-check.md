@@ -49,6 +49,7 @@ installer. Run it before a release, and after a change to the part it covers. `s
 - [ ] Text on a picture can be selected with the mouse and copied, and the marked letters are the ones under it.
 - [ ] A new screenshot opened at once shows its text as Mirage reads it, line by line where it stands, and nothing jumps.
 - [ ] The editor draws where the mouse is, also with the window on a monitor with another scale.
+- [ ] In the editor, a line drawn quickly by hand is smooth, and Shift makes a circle round.
 - [ ] Delete puts the file in Windows' trash.
 - [ ] Theme: System follows Windows when its color mode changes. No flash of the other theme at start.
 
