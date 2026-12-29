@@ -1,14 +1,24 @@
-# Broshot
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/banner-dark.png" />
+    <img src="assets/brand/banner-light.png" width="100%" alt="Broshot: take a screenshot, find it again by what's in it" />
+  </picture>
+</p>
 
-- Broshot takes screenshots on Windows 10 and 11: an area, a window, the full screen, or the last area again.
-- It saves them where you want, with a subfolder for each year, month or app if you like.
-- It finds them again by the text and the objects in them, without sending anything off your PC.
-- An editor crops, draws, writes and blurs, with arrows and shapes, empty or filled. The original stays unless you
-  replace it.
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#use">Use</a> ·
+  <a href="#good-to-know">Good to know</a> ·
+  <a href="#develop">Develop</a>
+</p>
 
-For example, press **Print Screen** and drag over an invoice in Firefox. With the name `{year}/{month}/{app}_{time}`, the
-file is `2026/12/Firefox_14-05-09.png` in your folder. A few seconds later a search for `faktura` finds it, and so does
-`lodz` for a page that says "Łódź".
+- Broshot is a desktop app for Windows 10 and 11 that takes screenshots of an area, a window or the full screen.
+- It names and sorts them the way you want, such as a folder for each month or app.
+- It reads the text and objects in each one, so you can search for them. Nothing leaves your PC.
+- An editor crops, draws, writes and blurs.
+
+For example, press **Print Screen** and drag over an invoice in Firefox. With the name `{year}/{month}/{app}_{time}`, it's
+saved as `2026/12/Firefox_14-05-09.png`. A few seconds later, a search for `invoice` finds it.
 
 <p align="center">
   <picture>
@@ -22,41 +32,58 @@ file is `2026/12/Firefox_14-05-09.png` in your folder. A few seconds later a sea
 There's no release yet. To build the installer:
 
 1. Install [Rust](https://rustup.rs), [Python](https://www.python.org) and [NSIS](https://nsis.sourceforge.io).
-2. Run `build.bat`. The first time it gets the reading engine and its model, about 30 MB.
-3. Run `release\Broshot-<version>-setup.exe`. It installs for you only, without asking for an administrator. It has no
-   Windows certificate, so SmartScreen may warn: **More info**, then **Run anyway**.
+2. Run `build.bat`. The first time, it downloads what reads your screenshots, about 30 MB.
+3. Run `release\Broshot-<version>-setup.exe`. It installs for you only, without asking for an administrator. It isn't signed
+   by Microsoft, so Windows may warn: choose **More info**, then **Run anyway**.
 
 ## Use
 
-1. At the first start, choose a folder for your screenshots, or **Don't save them** to only have them on the clipboard.
-   You can change it later on the **Capture** page; the library goes on showing the folder before.
-2. Press a hotkey: Print Screen for an area, with Alt for a window, with Ctrl for the full screen, with Shift for the last
-   area. In **Settings**, click a hotkey and press the new keys, or choose **Add another**. If another app has them, such
-   as Greenshot, Broshot says so and offers free ones.
-3. In the selection, drag with the mouse, fine-tune with the arrow keys, and cancel with Escape.
-4. A small card says where the picture went. On the **Capture** page, tick what happens to the next one: **Save to** a
-   place, **Add to clipboard**, **Add its text to clipboard**, or **Open in the editor**.
-5. In the editor, pick what to draw above the picture. Shift makes a shape as wide as it's high.
+1. At the first start, choose a folder for your screenshots, or **Don't save them** to only copy them.
+2. Press a hotkey:
 
-**Places to save** each have a folder, a file name, and a file type (PNG, JPG or WebP) with its quality. Pick one under
-**Save to**, or **Ask each time**; the pencil changes it, and **New…** adds one. Names and subfolders are picked from a list; **Custom…** lets you write your own, where a `/` makes a subfolder.
+   | Keys | Takes |
+   | --- | --- |
+   | **Print Screen** | An area |
+   | **Alt + Print Screen** | A window |
+   | **Ctrl + Print Screen** | The full screen |
+   | **Shift + Print Screen** | The last area again |
 
-**When a folder is missing or full,** the screenshot goes to a safe folder in Broshot's own data, and Broshot says so.
+3. For an area, drag with the mouse and fine-tune with the arrow keys. **Escape** cancels.
+4. A small card says where the screenshot went.
 
-**Reading** is done by [Mirage](https://huggingface.co/Cactus-Compute/mirage), a small model that comes with Broshot.
-It's good at clear text. Polish letters like ł and ó often come out as plain ones: a search finds them anyway, but check
-text you copy. Objects work best on photos; an app's window is mostly "text" to it. A screenshot you open while it's read
-shows its text as it comes. You can turn the reading off in **Settings**, under **Search**.
+**To change what happens to a screenshot,** open the **Capture** page and tick what you want: **Save to** a place, **Add to
+clipboard**, **Add its text to clipboard** or **Open in the editor**.
 
-**Your files stay ordinary files.** Move, rename or delete them as you like. Only tags you add or remove by hand live in
-Broshot alone.
+**To save in more than one place,** choose **New…** under **Save to**. Each place has its own folder, file name and type: PNG,
+JPG or WebP. **Ask each time** lets you pick one for every screenshot.
+
+**To change a hotkey,** open **Settings**, click it and press the new keys. If another app already uses them, Broshot says so
+and offers free ones.
+
+## Good to know
+
+- **A screenshot isn't lost when its folder is missing or full.** Broshot keeps it in a safe folder and tells you.
+- **Your files stay ordinary files.** Move, rename or delete them as you like. Only tags you add or remove by hand live in
+  Broshot alone.
+- **Check text you copy.** Letters like ł and ó often come out as l and o. A search finds them either way.
+- **Objects work best on photos.** In a picture of an app's window, Broshot mostly sees text.
+- **You can turn the reading off** in **Settings**, under **Search**.
 
 ## Develop
 
-1. Run `start-dev.bat`. `start-dev.bat sample` runs it on made-up screenshots, in a folder of its own.
-2. Run `python -B scripts/check.py` before you call a change done. It also needs Node 22.
+1. Install [Rust](https://rustup.rs) and [Python](https://www.python.org).
+2. Run `start-dev.bat` to build and open the app. `start-dev.bat sample` opens it on made-up screenshots, in a folder of its
+   own.
 
-More is in [AGENTS.md](AGENTS.md) and [docs/adr](docs/adr).
+| Command | What |
+| --- | --- |
+| `python -B scripts/check.py` | Lint and every test. Also needs Node 22 |
+| `build.bat` | The installer, in `release\`. Needs [NSIS](https://nsis.sourceforge.io) |
 
-<sub>[MIT](LICENSE). Text and objects by the [Cactus](https://huggingface.co/Cactus-Compute/cactus) engine and the Mirage
-model, both under the [Apache License 2.0](engine/LICENSE-Cactus.txt).</sub>
+More is in [AGENTS.md](AGENTS.md) and the [decisions](docs/adr).
+
+## License
+
+[MIT](LICENSE). Text and objects are read by [Mirage](https://huggingface.co/Cactus-Compute/mirage) and the
+[Cactus](https://huggingface.co/Cactus-Compute/cactus) engine, both under the
+[Apache License 2.0](engine/LICENSE-Cactus.txt).
