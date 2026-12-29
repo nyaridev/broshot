@@ -7,6 +7,7 @@
 
 // ── Imports ───────────────────────────────
 use broshot_core::layers::{self, Lens, Sprite};
+use broshot_core::settings::Guides;
 use broshot_core::text::{Fonts, blend};
 use broshot_core::{Area, Picture};
 use iro_ui::style::Look;
@@ -38,6 +39,8 @@ pub struct Ink {
     words: [u8; 4],
     accent: [u8; 4],
     fonts: Fonts,
+    /// The lines in the magnifier.
+    pub guides: Guides,
 }
 
 /// A box with words in it, drawn once for as long as they stay.
@@ -178,6 +181,7 @@ impl Ink {
             words: color("--iro-fg"),
             accent: [theme::MARK[2], theme::MARK[1], theme::MARK[0], 255],
             fonts: theme::fonts(500.0),
+            guides: Guides::default(),
         }
     }
 }
@@ -221,15 +225,16 @@ impl Glass {
         let solid = |(x, y)| ((0.5 - from_edge(whole, radius, x, y)).clamp(0.0, 1.0) * 255.0).round() as u8;
         let middle = SHOWN / 2 * large;
         // A line across and one down through the pixel under the pointer, up to the frame on both sides.
-        let (wide, frame) = ((scale * 2.0).round() as i32, scale.round() as i32);
+        let Guides { on, color: [r, g, b], width } = ink.guides;
+        let (wide, frame) = ((scale * width as f32).round().max(1.0) as i32, scale.round() as i32);
         let start = middle + (large - wide) / 2;
         let near = middle - large / 2..middle + large + large / 2;
         let lines = Sprite::new(side as u32, side as u32, |to| {
             plate(to, whole, radius, [0; 4], ink.line, scale.round());
-            for along in (frame..side - frame).filter(|along| !near.contains(along)) {
+            for along in (frame..side - frame).filter(|along| on && !near.contains(along)) {
                 for across in start..start + wide {
-                    blend(to, along, across, ink.accent, 0.8);
-                    blend(to, across, along, ink.accent, 0.8);
+                    blend(to, along, across, [b, g, r, 255], 0.8);
+                    blend(to, across, along, [b, g, r, 255], 0.8);
                 }
             }
             // The pixel under the pointer: a light line in a dark one, which shows on any color.
@@ -390,6 +395,27 @@ pub mod tests {
         let outside = paint.shown.pixel(50, 50);
         assert_eq!(outside[0], desktop.pixel(50, 50)[0] / 2, "the rest is dimmed");
         assert_eq!(*paint.picture(), desktop, "the picture itself never changes");
+    }
+
+    #[test]
+    fn the_lines_in_the_magnifier_are_as_the_settings_say() {
+        let desktop = Picture::filled(1200, 800, [100, 100, 100, 255]);
+        let select = select(&desktop, false);
+        // How many of the pixels down the magnifier's left part have the lines' red.
+        let red = |guides: Guides, scale: f32| {
+            let mut ink = Ink::new(false);
+            ink.guides = guides;
+            let mut paint = Paint::new(desktop.clone(), ink);
+            paint.draw(&select, scale);
+            let (glass, _) = paint.now.glass.unwrap();
+            let down = (glass.y..glass.bottom()).map(|y| paint.shown.pixel(glass.x as u32 + 20, y as u32));
+            down.filter(|[b, g, r, _]| *r > 200 && *g < 60 && *b < 60).count()
+        };
+        let guides = Guides { on: true, color: [255, 0, 0], width: 3 };
+        assert_eq!((red(guides, 1.0), red(guides, 2.0)), (3, 6));
+        assert_eq!(red(Guides { width: 1, ..guides }, 1.0), 1);
+        assert_eq!(red(Guides { on: false, ..guides }, 1.0), 0);
+        assert_eq!(Guides::default().color, theme::MARK, "as everything else that's marked, until it's changed");
     }
 
     #[test]

@@ -6,12 +6,13 @@ use iro_ui::rune::{Color, Cursor, Drag, El, Icon, SurfaceFit, Tx, col, el, row};
 use iro_ui::style::Look;
 use iro_ui::{
     Button, CropBox, CropRect, EmptyState, IconButton, IconSize, Segmented, SegmentedOption, SegmentedSize, Size,
-    Spinner, TextField, Variant, headless, icons, tooltip,
+    Spinner, TextField, Variant, icons,
 };
 
-use super::{COLORS, SIZES, State, TYPING, Tool, copy, leave, save, with};
+use super::{SIZES, State, TYPING, Tool, copy, leave, save, with};
 use crate::app::App;
 use crate::parts::fields;
+use crate::parts::swatches::swatches;
 use crate::shell::{Confirm, center};
 use crate::theme::{color, mark as mark_color, px, words};
 
@@ -30,18 +31,6 @@ const NARROW: f32 = 900.0;
 const OUTSIDE: f32 = 0.6;
 
 // ── Private helpers ───────────────────────
-fn swatch(look: &Look, at: usize, picked: bool) -> El {
-    let (name, [r, g, b, _]) = COLORS[at];
-    let size = px(look, "--iro-space-5");
-    let ring = if picked { color(look, "--iro-fg") } else { Color::TRANSPARENT };
-    let dot = el().size(size, size).radius(size / 2.0).fill(Color::srgb_u8(r, g, b));
-    let dot = dot.border(1.0, color(look, "--iro-line-strong"));
-    let ringed = el().padding(2.0).radius(size).border(2.0, ring).child(dot);
-    let ringed = ringed.focus_ring(2.0, 2.0, color(look, "--iro-focus")).key(format!("color-{name}"));
-    let press = headless::Button::new(ringed).label(if picked { format!("{name}, picked") } else { name.into() });
-    tooltip(press.on_press(move |s: &mut App| with(s, |editor| editor.color = at)).build(), name)
-}
-
 /// What the picked tool does, for those without a color and a size.
 fn hint(tool: Tool) -> &'static str {
     match tool {
@@ -77,8 +66,7 @@ fn bar(look: &Look, editor: &State, narrow: bool) -> El {
     // The line under the tools is always there, or the picture would jump with every other tool.
     let more = row().w_full().h(px(look, "--iro-space-6") + px(look, "--iro-space-1")).gap(gap).items_center();
     let more = if hint(editor.tool).is_empty() {
-        let colors = (0..COLORS.len()).map(|at| swatch(look, at, at == editor.color));
-        let colors = row().gap(px(look, "--iro-space-1")).items_center().role("group").label("Color").children(colors);
+        let colors = swatches(look, "Color", Some(editor.color), |s, at| with(s, |editor| editor.color = at));
         more.child(colors.key("colors")).child(sizes.build(look))
     } else {
         more.child(words(look, hint(editor.tool), "--iro-text-sm", "--iro-fg-2").truncate().key("hint"))

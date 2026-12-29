@@ -28,6 +28,8 @@ const RETRIES: usize = 10;
 const RETRY: Duration = Duration::from_millis(50);
 /// The longest wait before a capture, in seconds.
 pub const LONGEST_DELAY: u32 = 30;
+/// As wide as a pixel is in the magnifier.
+pub const WIDEST_GUIDE: u32 = 8;
 /// How many hotkeys one capture can have.
 pub const MOST_HOTKEYS: usize = 4;
 
@@ -77,6 +79,18 @@ pub struct Capture {
     /// The area that was selected last, on the desktop.
     pub last: Option<Area>,
     pub after: After,
+    pub guides: Guides,
+}
+
+/// The lines in the magnifier that cross at the pixel under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Guides {
+    pub on: bool,
+    /// Red, green, blue.
+    pub color: [u8; 3],
+    /// In pixels on a screen at 100%.
+    pub width: u32,
 }
 
 /// What happens to a screenshot once it's taken; any mix.
@@ -169,6 +183,12 @@ impl Default for Preset {
 impl Default for After {
     fn default() -> After {
         After { save: true, copy: true, copy_text: false, edit: false, choose: false }
+    }
+}
+
+impl Default for Guides {
+    fn default() -> Guides {
+        Guides { on: true, color: [33, 118, 255], width: 2 }
     }
 }
 
@@ -271,6 +291,7 @@ impl Settings {
             self.preset = self.presets[0].id;
         }
         self.capture.delay = self.capture.delay.min(LONGEST_DELAY);
+        self.capture.guides.width = self.capture.guides.width.clamp(1, WIDEST_GUIDE);
         let Hotkeys { area, window, screen, again } = &mut self.hotkeys;
         [area, window, screen, again].into_iter().for_each(|keys| keys.truncate(MOST_HOTKEYS));
         // Files from before there was one screenshots folder: the one captures went to is it.
@@ -397,6 +418,7 @@ mod tests {
         settings.presets.push(Preset { format: Format::Webp, quality: 70, pattern: "{app}".into(), ..work });
         settings.preset = 4;
         settings.capture = Capture { pointer: true, delay: 3, all_screens: true, ..Capture::default() };
+        settings.capture.guides = Guides { on: false, color: [1, 2, 3], width: 5 };
         settings.capture.after = After { save: false, copy: true, copy_text: true, edit: true, choose: true };
         settings.hotkeys.again = Vec::new();
         settings.hotkeys.area.push("ctrl+shift+4".into());

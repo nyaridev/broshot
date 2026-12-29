@@ -6,4 +6,5 @@ pub mod menu;
 pub mod press;
 pub mod room;
 pub mod rows;
+pub mod swatches;
 pub mod tile;

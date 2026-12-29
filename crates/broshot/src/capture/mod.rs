@@ -192,7 +192,9 @@ impl Work {
         if is_dark(self.config.theme) != self.ink.0 {
             self.ink = ink_for(self.config.theme);
         }
-        let paint = Paint::new(frozen.picture, self.ink.1.clone());
+        let mut ink = self.ink.1.clone();
+        ink.guides = self.config.capture.guides;
+        let paint = Paint::new(frozen.picture, ink);
         match Overlay::open(paint, select, Stage { scales, at, frame, fades: !is_still() }) {
             Ok(overlay) => self.open = Some(Open { overlay, windows, at }),
             Err(why) => (self.tell)(Event::Failed(why)),

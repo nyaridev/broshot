@@ -15,6 +15,7 @@ use iro_ui::CropBoxState;
 use iro_ui::rune::{Drag, Key, KeyEvent, Phase, Pixels, TextEdit, Tx};
 
 use crate::app::{App, fonts};
+use crate::parts::swatches::COLORS;
 use crate::shots::Shot;
 use crate::wake::Wake;
 use crate::{clipboard, library, shots, viewer};
@@ -24,15 +25,6 @@ pub use view::view;
 // ── Constants ─────────────────────────────
 /// The largest picture that's drawn on while editing; the whole one is drawn once, when it's saved.
 const PREVIEW: (u32, u32) = (1920, 1200);
-/// The colors to draw with. They're part of the picture, so they don't follow the theme.
-pub const COLORS: [(&str, [u8; 4]); 6] = [
-    ("Red", [229, 57, 53, 255]),
-    ("Yellow", [255, 193, 7, 255]),
-    ("Green", [46, 160, 67, 255]),
-    ("Blue", [33, 118, 255, 255]),
-    ("Black", [17, 17, 17, 255]),
-    ("White", [255, 255, 255, 255]),
-];
 /// How thick a line is on a picture 1000 pixels wide, and how large text is.
 pub const SIZES: [(&str, f32); 3] = [("Small", 3.0), ("Medium", 5.0), ("Large", 9.0)];
 const TEXT: f32 = 6.0;
