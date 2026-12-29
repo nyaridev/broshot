@@ -44,7 +44,7 @@ pub struct Chooser {
 }
 
 // ── Private helpers ───────────────────────
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 fn pretend(c: &mut Chooser, theme: Theme) {
     c.theme = theme;
     c.presets = vec![(1, "Screenshots".into()), (2, "Invoices".into()), (3, "Bug reports".into())];

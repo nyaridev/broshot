@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod edit;
+pub mod layers;
 pub mod library;
 pub mod mirage;
 pub mod names;

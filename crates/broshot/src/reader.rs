@@ -18,6 +18,7 @@ use broshot_core::{library as shelf, tags};
 use iro_ui::rune::AppHandle;
 
 use crate::app::{App, to_its_end};
+use crate::capture::pace;
 use crate::shots::{self, Shot};
 use crate::{config, library};
 
@@ -71,8 +72,12 @@ struct Work {
 // ── The thread ────────────────────────────
 impl Work {
     fn read_now(&mut self, now: Now) {
+        let go_on = || {
+            pace::stand_back();
+            true
+        };
         let reading = to_its_end(|| {
-            let reading = mirage::read(&now.shot.picture, &mut self.helper, || true)?;
+            let reading = mirage::read(&now.shot.picture, &mut self.helper, go_on)?;
             let reading = reading.ok_or("Mirage stopped before the end.")?;
             // So it isn't read twice. A reading that can't be kept is still the one that was asked for.
             if let Some(path) = &now.path
@@ -102,7 +107,10 @@ impl Work {
         let read = to_its_end(|| {
             let mut catalog = Catalog::open(&self.dir)?;
             while !asked.load(Ordering::SeqCst) {
-                let go_on = || !asked.load(Ordering::SeqCst);
+                let go_on = || {
+                    pace::stand_back();
+                    !asked.load(Ordering::SeqCst)
+                };
                 let Some(id) = shelf::read_next(&mut catalog, &mut self.helper, &self.now.rules, go_on)? else { break };
                 self.window.update(move |s, _| library::was_read(s, id));
             }

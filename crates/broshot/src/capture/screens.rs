@@ -15,9 +15,9 @@ use windows_sys::Win32::Devices::Display::{
 };
 use windows_sys::Win32::Foundation::{LPARAM, LUID, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-    DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW, ReleaseDC,
-    SRCCOPY, SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection, DEVMODEW, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, ENUM_CURRENT_SETTINGS, EnumDisplayMonitors, EnumDisplaySettingsW, GdiFlush, GetDC,
+    GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
@@ -28,6 +28,10 @@ use windows_sys::core::BOOL;
 
 use super::duplicate;
 
+// ── Constants ─────────────────────────────
+/// What a screen that doesn't say shows in a second.
+const USUAL_RATE: u32 = 60;
+
 // ── Types ─────────────────────────────────
 /// A monitor on the desktop, in pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +39,8 @@ pub struct Screen {
     pub area: Area,
     /// 1 at 100%.
     pub scale: f32,
+    /// How many pictures it shows in a second.
+    pub rate: u32,
     /// As Windows names it: `\\.\DISPLAY1`.
     name: String,
     /// How bright white is on an HDR screen, 1 for 80 nits; none for an ordinary one.
@@ -123,8 +129,12 @@ unsafe extern "system" fn each_monitor(monitor: HMONITOR, _: HDC, _: *mut RECT, 
             let RECT { left, top, right, bottom } = info.monitorInfo.rcMonitor;
             let (mut dpi, mut same) = (96, 96);
             GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+            let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+            let known = EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) != 0;
+            // 0 and 1 stand for whatever the screen does by itself.
+            let rate = if known && mode.dmDisplayFrequency > 1 { mode.dmDisplayFrequency } else { USUAL_RATE };
             let area = Area { x: left, y: top, width: right.abs_diff(left), height: bottom.abs_diff(top) };
-            list.push(Screen { area, scale: dpi as f32 / 96.0, name: name_of(&info.szDevice), hdr: None });
+            list.push(Screen { area, scale: dpi as f32 / 96.0, rate, name: name_of(&info.szDevice), hdr: None });
         }
     }
     1
@@ -271,7 +281,7 @@ impl Frozen {
     /// A made-up desktop from a picture file, one screen at 100%, for tests: nothing of the real one is taken.
     pub fn pretend(mut picture: Picture) -> Frozen {
         picture.rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
-        let screen = Screen { area: picture.area(), scale: 1.0, name: String::new(), hdr: None };
+        let screen = Screen { area: picture.area(), scale: 1.0, rate: USUAL_RATE, name: String::new(), hdr: None };
         Frozen { picture, at: (0, 0), screens: vec![screen] }
     }
 

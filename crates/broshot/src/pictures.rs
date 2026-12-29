@@ -12,6 +12,7 @@ use iro_ui::rune::{El, Pixels, Tx};
 use iro_ui::{Glyph, Image, ImageFit, Within, icons};
 
 use crate::app::{App, Jobs};
+use crate::capture::pace;
 use crate::wake::Wake;
 
 // ── Constants ─────────────────────────────
@@ -121,7 +122,7 @@ impl Pictures {
             let Some(source) = self.waiting.borrow_mut().pop() else { return };
             self.loading.set(self.loading.get() + 1);
             let path = source.0.clone();
-            let work = move |_| Shot::read(&path).map(|picture| small(&picture));
+            let work = move |_| pace::last(|| Shot::read(&path).map(|picture| small(&picture)));
             self.jobs.run("picture", work, move |s, picture, tx| s.pictures.land(&source, picture, tx));
         }
     }

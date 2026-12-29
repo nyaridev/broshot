@@ -33,6 +33,10 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+# It handles every pixel of a screenshot, and of the selection with every move of the mouse.
+[profile.dev.package.broshot-core]
+opt-level = 3
+
 # Small over fast: Windows scans the whole program at every start, about 3 ms for each MB.
 [profile.release]
 opt-level = "s"

@@ -2,15 +2,17 @@
 //! size, a magnifier at the pointer and a line on what to do. It draws into plain pixels, so a test can look at it without
 //! a window, and uses iro-ui's colors and font, so it belongs to the rest of the app.
 //!
-//! Pixels here are blue, green, red, as Windows draws them; `Picture` only holds them.
+//! It draws again with every move of the mouse, on a picture as large as all screens: only the parts that changed, from
+//! pieces that are drawn once. Pixels here are blue, green, red, as Windows draws them; `Picture` only holds them.
 
 // ── Imports ───────────────────────────────
+use broshot_core::layers::{self, Lens, Sprite};
 use broshot_core::text::{Fonts, blend};
 use broshot_core::{Area, Picture};
 use iro_ui::style::Look;
 use iro_ui::{Settings, Style};
 
-use super::select::Select;
+use super::select::{Point, Select};
 use crate::theme;
 
 // ── Constants ─────────────────────────────
@@ -38,39 +40,47 @@ pub struct Ink {
     fonts: Fonts,
 }
 
+/// A box with words in it, drawn once for as long as they stay.
+struct Label {
+    words: String,
+    scale: f32,
+    sprite: Sprite,
+}
+
+/// The magnifier without the pixels it shows: how solid each place of its shape is, and the lines over them.
+struct Glass {
+    scale: f32,
+    /// How large a pixel is in it, and how long its sides are.
+    large: i32,
+    side: i32,
+    mask: Vec<u8>,
+    lines: Sprite,
+}
+
+/// What's drawn over the dimmed picture, and where.
+#[derive(Clone, Default, PartialEq)]
+struct Drawn {
+    /// The marked part, and how wide the line around it is.
+    marked: Option<(Area, i32)>,
+    /// The magnifier and the pixel in its middle.
+    glass: Option<(Area, Point)>,
+    size: Option<Area>,
+    hint: Option<Area>,
+}
+
 /// The frozen screen, ready to be drawn on.
 pub struct Paint {
     bright: Picture,
-    dim: Picture,
     /// What the window shows.
     pub shown: Picture,
     ink: Ink,
-    /// Where something is drawn over the dimmed picture.
-    drawn: Vec<Area>,
+    now: Drawn,
+    glass: Option<Glass>,
+    size: Option<Label>,
+    hint: Option<Label>,
 }
 
 // ── Private helpers ───────────────────────
-fn dimmed(bright: &Picture) -> Picture {
-    let mut dim = bright.clone();
-    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(8);
-    let part = (dim.rgba.len() / threads).next_multiple_of(4).max(4);
-    std::thread::scope(|scope| {
-        for part in dim.rgba.chunks_mut(part) {
-            scope.spawn(|| part.iter_mut().for_each(|light| *light = ((u16::from(*light) * DIM) >> 8) as u8));
-        }
-    });
-    dim
-}
-
-fn copy(from: &Picture, to: &mut Picture, area: Area) {
-    let Some(area) = area.within(to.area()) else { return };
-    let (stride, left, long) = (to.width as usize * 4, area.x as usize * 4, area.width as usize * 4);
-    for y in area.y as usize..area.bottom() as usize {
-        let at = y * stride + left;
-        to.rgba[at..at + long].copy_from_slice(&from.rgba[at..at + long]);
-    }
-}
-
 /// How far a pixel is from the edge of a box with round corners, minus being inside.
 fn from_edge(area: Area, radius: f32, x: i32, y: i32) -> f32 {
     let half = (area.width as f32 / 2.0, area.height as f32 / 2.0);
@@ -110,6 +120,41 @@ fn grown(area: Area, by: i32) -> Area {
     }
 }
 
+/// The parts of `area` that aren't in `other`, four at most.
+fn without(area: Area, other: Area) -> impl Iterator<Item = Area> {
+    let part = |x: i32, y: i32, right: i32, bottom: i32| {
+        (right > x && bottom > y).then(|| Area { x, y, width: right.abs_diff(x), height: bottom.abs_diff(y) })
+    };
+    let (x, y, right, bottom) = (area.x, area.y, area.right(), area.bottom());
+    let parts = match area.within(other) {
+        None => [Some(area), None, None, None],
+        Some(both) => [
+            part(x, y, right, both.y),
+            part(x, both.bottom(), right, bottom),
+            part(x, both.y, both.x, both.bottom()),
+            part(both.right(), both.y, right, both.bottom()),
+        ],
+    };
+    parts.into_iter().flatten()
+}
+
+/// The line around a marked part, `wide` pixels outside it, so not a pixel of it is hidden.
+fn ring((marked, wide): (Area, i32)) -> impl Iterator<Item = Area> {
+    without(grown(marked, wide), marked)
+}
+
+/// Where something was and where it is now: one part when they touch, as most moves are short.
+fn moved(before: Option<Area>, now: Option<Area>, parts: &mut Vec<Area>) {
+    match (before, now) {
+        (Some(a), Some(b)) if a.within(b).is_some() => {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            let (right, bottom) = (a.right().max(b.right()), a.bottom().max(b.bottom()));
+            parts.push(Area { x, y, width: right.abs_diff(x), height: bottom.abs_diff(y) });
+        }
+        _ => parts.extend(before.into_iter().chain(now)),
+    }
+}
+
 /// `area` moved so all of it is on `screen`, where it fits.
 fn kept_on(area: Area, screen: Area, gap: i32) -> Area {
     let x = area.x.min(screen.right() - gap - area.width as i32).max(screen.x + gap);
@@ -137,41 +182,67 @@ impl Ink {
     }
 }
 
-impl Paint {
-    /// `bright` is the frozen picture.
-    pub fn new(bright: Picture, ink: Ink) -> Paint {
-        let dim = dimmed(&bright);
-        Paint { shown: dim.clone(), dim, bright, ink, drawn: Vec::new() }
-    }
-
-    /// The frozen picture, once nothing is drawn any more.
-    pub fn into_picture(self) -> Picture {
-        self.bright
-    }
-
-    /// A box with words in it, `middle` across, at `x` and `y` and kept on `screen`; gives where it is.
-    fn label(&mut self, words: &str, at: (f32, f32), middle: bool, screen: Area, scale: f32) -> Area {
+impl Label {
+    fn new(ink: &Ink, words: &str, scale: f32) -> Label {
         let size = TEXT * scale;
-        let (wide, high) = self.ink.fonts.measure(words, size);
+        let (wide, high) = ink.fonts.measure(words, size);
         let (pad, over) = ((10.0 * scale).round(), (5.0 * scale).round());
         let (width, height) = ((wide + pad * 2.0).round() as u32, (high + over * 2.0).round() as u32);
-        let x = if middle { at.0 - width as f32 / 2.0 } else { at.0 };
-        let area = Area { x: x.round() as i32, y: at.1.round() as i32, width, height };
-        let area = kept_on(area, screen, (GAP * scale) as i32);
-        let ink = self.ink.clone();
-        plate(&mut self.shown, area, 8.0 * scale, ink.surface, ink.line, scale.round());
-        let at = (area.x as f32 + pad, area.y as f32 + over);
-        ink.fonts.draw(&mut self.shown, words, at, size, ink.words);
-        area
+        let sprite = Sprite::new(width, height, |to| {
+            plate(to, to.area(), 8.0 * scale, ink.surface, ink.line, scale.round());
+            ink.fonts.draw(to, words, (pad, over), size, ink.words);
+        });
+        Label { words: words.into(), scale, sprite }
     }
 
-    /// The pixels around the pointer, enlarged, with the one under it marked.
-    fn magnifier(&mut self, select: &Select, screen: Area, scale: f32) -> Area {
+    /// The label in `slot` with these words, drawn again when it had others. Says whether it did.
+    fn of<'a>(slot: &'a mut Option<Label>, ink: &Ink, words: &str, scale: f32) -> (&'a Label, bool) {
+        let other = slot.as_ref().is_none_or(|label| label.words != words || label.scale != scale);
+        if other {
+            *slot = None;
+        }
+        (slot.get_or_insert_with(|| Label::new(ink, words, scale)), other)
+    }
+
+    /// Where it is from `x` and `y` on, kept on `screen`.
+    fn place(&self, x: f32, y: f32, screen: Area) -> Area {
+        let (width, height) = (self.sprite.width, self.sprite.height);
+        let area = Area { x: x.round() as i32, y: y.round() as i32, width, height };
+        kept_on(area, screen, (GAP * self.scale) as i32)
+    }
+}
+
+impl Glass {
+    fn new(ink: &Ink, scale: f32) -> Glass {
         let large = (LARGE * scale).round() as i32;
         let side = SHOWN * large;
-        let away = (AWAY * scale) as i32;
-        let (x, y) = select.pointer;
-        // On the pointer's other side where there's no room.
+        let (radius, whole) = (12.0 * scale, Area { x: 0, y: 0, width: side as u32, height: side as u32 });
+        let places = (0..side).flat_map(|y| (0..side).map(move |x| (x, y)));
+        let solid = |(x, y)| ((0.5 - from_edge(whole, radius, x, y)).clamp(0.0, 1.0) * 255.0).round() as u8;
+        let middle = SHOWN / 2 * large;
+        // A line across and one down through the pixel under the pointer, up to the frame on both sides.
+        let (wide, frame) = ((scale * 2.0).round() as i32, scale.round() as i32);
+        let start = middle + (large - wide) / 2;
+        let near = middle - large / 2..middle + large + large / 2;
+        let lines = Sprite::new(side as u32, side as u32, |to| {
+            plate(to, whole, radius, [0; 4], ink.line, scale.round());
+            for along in (frame..side - frame).filter(|along| !near.contains(along)) {
+                for across in start..start + wide {
+                    blend(to, along, across, ink.accent, 0.8);
+                    blend(to, across, along, ink.accent, 0.8);
+                }
+            }
+            // The pixel under the pointer: a light line in a dark one, which shows on any color.
+            let one = Area { x: middle, y: middle, width: large as u32, height: large as u32 };
+            outline(to, grown(one, 2), [0, 0, 0, 255], 0.7);
+            outline(to, grown(one, 1), [255; 4], 1.0);
+        });
+        Glass { scale, large, side, mask: places.map(solid).collect(), lines }
+    }
+
+    /// Where it is for a pointer at `x` and `y`: beside it, and on its other side where there's no room.
+    fn place(&self, (x, y): Point, screen: Area) -> Area {
+        let (away, side) = ((AWAY * self.scale) as i32, self.side);
         let beside = |at: i32, end: i32| if at + away + side + away / 2 <= end { at + away } else { at - away - side };
         let area = Area {
             x: beside(x, screen.right()),
@@ -179,80 +250,96 @@ impl Paint {
             width: side as u32,
             height: side as u32,
         };
-        let area = kept_on(area, screen, 0);
-        let (radius, ink) = (12.0 * scale, self.ink.clone());
-        for py in 0..side {
-            for px in 0..side {
-                let (sx, sy) = (x + px / large - SHOWN / 2, y + py / large - SHOWN / 2);
-                let inside = self.bright.area().contains((sx, sy));
-                let mut color = if inside { self.bright.pixel(sx as u32, sy as u32) } else { [0; 4] };
-                color[3] = 255;
-                let (to_x, to_y) = (area.x + px, area.y + py);
-                blend(&mut self.shown, to_x, to_y, color, 0.5 - from_edge(area, radius, to_x, to_y));
-            }
-        }
-        plate(&mut self.shown, area, radius, [0; 4], ink.line, scale.round());
-        let middle = SHOWN / 2 * large;
-        // A line across and one down through the pixel under the pointer, up to the frame on both sides.
-        let (wide, frame) = ((scale * 2.0).round() as i32, scale.round() as i32);
-        let start = middle + (large - wide) / 2;
-        let near = middle - large / 2..middle + large + large / 2;
-        for along in (frame..side - frame).filter(|along| !near.contains(along)) {
-            for across in start..start + wide {
-                blend(&mut self.shown, area.x + along, area.y + across, ink.accent, 0.8);
-                blend(&mut self.shown, area.x + across, area.y + along, ink.accent, 0.8);
-            }
-        }
-        // The pixel under the pointer: a light line in a dark one, which shows on any color.
-        let one = Area { x: area.x + middle, y: area.y + middle, width: large as u32, height: large as u32 };
-        outline(&mut self.shown, grown(one, 2), [0, 0, 0, 255], 0.7);
-        outline(&mut self.shown, grown(one, 1), [255; 4], 1.0);
-        area
+        kept_on(area, screen, 0)
+    }
+}
+
+impl Paint {
+    /// `bright` is the frozen picture.
+    pub fn new(bright: Picture, ink: Ink) -> Paint {
+        let shown = layers::dimmed(&bright, DIM);
+        Paint { shown, bright, ink, now: Drawn::default(), glass: None, size: None, hint: None }
     }
 
-    /// Draws `select` as it is now; gives the part of the picture that changed. `scale` is that of the pointer's
-    /// screen, 1 at 100%.
-    pub fn draw(&mut self, select: &Select, scale: f32) -> Area {
-        let mut changed = std::mem::take(&mut self.drawn);
-        for area in &changed {
-            copy(&self.dim, &mut self.shown, *area);
+    /// The frozen picture, on which nothing is ever drawn.
+    pub fn picture(&self) -> &Picture {
+        &self.bright
+    }
+
+    /// Draws `part` anew: the frozen picture, and over it all there is now.
+    fn compose(&mut self, part: Area) {
+        layers::dim(&self.bright, &mut self.shown, part, DIM);
+        if let Some(marked) = self.now.marked {
+            if let Some(inside) = marked.0.within(part) {
+                layers::copy(&self.bright, &mut self.shown, inside);
+            }
+            for line in ring(marked).filter_map(|line| line.within(part)) {
+                layers::fill(&mut self.shown, line, self.ink.accent);
+            }
         }
+        if let (Some((area, (x, y))), Some(glass)) = (self.now.glass, &self.glass) {
+            let (at, large, side) = ((x - SHOWN / 2, y - SHOWN / 2), glass.large as u32, glass.side as u32);
+            let lens = Lens { from: &self.bright, at, large, mask: &glass.mask, side };
+            lens.lay(&mut self.shown, (area.x, area.y), part);
+            glass.lines.lay(&mut self.shown, (area.x, area.y), part);
+        }
+        for (area, label) in [(self.now.size, &self.size), (self.now.hint, &self.hint)] {
+            if let (Some(area), Some(label)) = (area, label) {
+                label.sprite.lay(&mut self.shown, (area.x, area.y), part);
+            }
+        }
+    }
+
+    /// Draws `select` as it is now; gives the parts of the picture that changed. `scale` is that of the pointer's
+    /// screen, 1 at 100%.
+    pub fn draw(&mut self, select: &Select, scale: f32) -> Vec<Area> {
         let screen = select.screen();
         let thin = scale.round().max(1.0) as i32;
-        let mut now = Vec::new();
-        if let Some(marked) = select.marked().and_then(|marked| marked.within(self.bright.area())) {
-            copy(&self.bright, &mut self.shown, marked);
-            // Outside the marked part, so not a pixel of it is hidden.
-            for by in 1..=2 * thin {
-                outline(&mut self.shown, grown(marked, by), self.ink.accent, 1.0);
-            }
-            now.push(grown(marked, 2 * thin));
-        }
+        let marked = select.marked().and_then(|marked| marked.within(self.bright.area())).map(|area| (area, 2 * thin));
+        let mut now = Drawn { marked, ..Drawn::default() };
         if !select.windows_only {
-            now.push(self.magnifier(select, screen, scale));
+            let glass = self.glass.take().filter(|glass| glass.scale == scale);
+            let glass = self.glass.insert(glass.unwrap_or_else(|| Glass::new(&self.ink, scale)));
+            now.glass = Some((glass.place(select.pointer, screen), select.pointer));
         }
-        if let Some(marked) = select.marked().and_then(|marked| marked.within(self.bright.area())) {
+        let (mut other_size, mut other_hint) = (false, false);
+        if let Some((marked, _)) = marked {
             let words = format!("{} × {}", marked.width, marked.height);
-            let high = self.ink.fonts.measure(&words, TEXT * scale).1 + (10.0 + GAP) * scale;
-            let over = marked.y as f32 - high;
+            let (label, other) = Label::of(&mut self.size, &self.ink, &words, scale);
+            let over = marked.y as f32 - label.sprite.height as f32 - GAP * scale;
             // Over the mark, or inside it when it reaches the screen's top.
             let y = if over > screen.y as f32 { over } else { marked.y as f32 + GAP * scale };
-            now.push(self.label(&words, (marked.x as f32, y), false, screen, scale));
+            (now.size, other_size) = (Some(label.place(marked.x as f32, y, screen)), other);
         }
         if select.from.is_none() {
             let words = if select.windows_only { HINT_WINDOW } else { HINT_AREA };
-            let at = (screen.x as f32 + screen.width as f32 / 2.0, screen.bottom() as f32 - 72.0 * scale);
-            now.push(self.label(words, at, true, screen, scale));
+            let (label, other) = Label::of(&mut self.hint, &self.ink, words, scale);
+            let x = screen.x as f32 + (screen.width as f32 - label.sprite.width as f32) / 2.0;
+            let area = label.place(x, screen.bottom() as f32 - 72.0 * scale, screen);
+            (now.hint, other_hint) = (Some(area), other);
         }
-        changed.extend(&now);
-        self.drawn = now;
-        let all = changed.into_iter().filter_map(|area| area.within(self.shown.area()));
-        let all = all.reduce(|a, b| {
-            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-            let (right, bottom) = (a.right().max(b.right()), a.bottom().max(b.bottom()));
-            Area { x, y, width: right.abs_diff(x), height: bottom.abs_diff(y) }
-        });
-        all.unwrap_or_default()
+
+        let before = std::mem::replace(&mut self.now, now.clone());
+        let mut parts = Vec::new();
+        if before.marked != now.marked {
+            parts.extend([before.marked, now.marked].into_iter().flatten().flat_map(ring));
+            match (before.marked, now.marked) {
+                (Some((a, _)), Some((b, _))) => parts.extend(without(a, b).chain(without(b, a))),
+                (a, b) => parts.extend(a.into_iter().chain(b).map(|(area, _)| area)),
+            }
+        }
+        if before.glass != now.glass {
+            moved(before.glass.map(|(area, _)| area), now.glass.map(|(area, _)| area), &mut parts);
+        }
+        if before.size != now.size || other_size {
+            moved(before.size, now.size, &mut parts);
+        }
+        if before.hint != now.hint || other_hint {
+            moved(before.hint, now.hint, &mut parts);
+        }
+        let parts: Vec<Area> = parts.into_iter().filter_map(|part| part.within(self.shown.area())).collect();
+        parts.iter().for_each(|part| self.compose(*part));
+        parts
     }
 }
 
@@ -302,7 +389,7 @@ pub mod tests {
         }
         let outside = paint.shown.pixel(50, 50);
         assert_eq!(outside[0], desktop.pixel(50, 50)[0] / 2, "the rest is dimmed");
-        assert_eq!(paint.into_picture(), desktop, "the picture itself never changes");
+        assert_eq!(*paint.picture(), desktop, "the picture itself never changes");
     }
 
     #[test]
@@ -310,18 +397,42 @@ pub mod tests {
         let desktop = desktop(1200, 800);
         let mut select = select(&desktop, false);
         let mut paint = Paint::new(desktop.clone(), Ink::new(true));
-        select.hear(Input::Press);
-        for at in [(700, 700), (20, 30), (640, 420), (1199, 799)] {
-            select.hear(Input::Move(at));
+        paint.draw(&select, 1.5);
+        let (press, moves) =
+            (Input::Press, [(700, 700), (20, 30), (640, 420), (641, 421), (1199, 799)].map(Input::Move));
+        for input in [Input::Move((610, 730)), Input::Move((300, 200)), press].into_iter().chain(moves) {
+            select.hear(input);
             let before = paint.shown.clone();
             let changed = paint.draw(&select, 1.5);
             let mut fresh = Paint::new(desktop.clone(), Ink::new(true));
             fresh.draw(&select, 1.5);
-            assert_eq!(paint.shown, fresh.shown, "{at:?}");
+            assert_eq!(paint.shown, fresh.shown, "{input:?}");
             let differs = |x, y| before.pixel(x, y) != paint.shown.pixel(x, y);
-            let missed = (0..800).any(|y| (0..1200).any(|x| differs(x, y) && !changed.contains((x as i32, y as i32))));
+            let told = |x: u32, y: u32| changed.iter().any(|part| part.contains((x as i32, y as i32)));
+            let missed = (0..800).any(|y| (0..1200).any(|x| differs(x, y) && !told(x, y)));
             assert!(!missed, "all that changed is told");
         }
+    }
+
+    #[test]
+    fn a_short_move_changes_little_on_a_large_screen() {
+        let desktop = desktop(3840, 2160);
+        let mut select = select(&desktop, false);
+        let mut paint = Paint::new(desktop, Ink::new(true));
+        paint.draw(&select, 1.5);
+        let glass = 204 * 204;
+        let mut pixels =
+            |select: &Select| paint.draw(select, 1.5).iter().map(|part| part.width * part.height).sum::<u32>();
+        select.hear(Input::Move((1925, 1084)));
+        let moved = pixels(&select);
+        assert!(moved < glass * 11 / 10, "{moved}: only the magnifier, not the line at the bottom");
+        assert_eq!(pixels(&select), 0, "nothing moved");
+        select.hear(Input::Press);
+        select.hear(Input::Move((3400, 1900)));
+        pixels(&select);
+        select.hear(Input::Move((3406, 1905)));
+        let drawn = pixels(&select);
+        assert!(drawn < 1475 * 816 / 10, "{drawn}: only the edges of the marked part, not all of it");
     }
 
     /// `BROSHOT_PICTURES=<folder> cargo test -p broshot pictures_of_the_selection -- --ignored`
@@ -344,10 +455,21 @@ pub mod tests {
                 }
                 let mut paint = Paint::new(desktop.clone(), Ink::new(dark));
                 paint.draw(&select, scale);
-                let mut shown = paint.shown;
-                shown.rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
-                let png = shown.encode(broshot_core::picture::Format::Png, 90).unwrap();
-                std::fs::write(folder.join(format!("select-{name}-{step}.png")), png).unwrap();
+                let save = |mut shown: Picture, after: &str| {
+                    shown.rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
+                    let png = shown.encode(broshot_core::picture::Format::Png, 90).unwrap();
+                    std::fs::write(folder.join(format!("select-{name}-{step}{after}.png")), png).unwrap();
+                };
+                // As Windows shows the window over the frozen screen while it comes, a picture for each 25 ms.
+                for ms in (0..=150).step_by(25).filter(|_| step == "open" && scale == 1.0) {
+                    let solid = crate::capture::overlay::risen(std::time::Duration::from_millis(ms));
+                    let mut mixed = layers::dimmed(&desktop, 256 - u16::from(solid));
+                    let over = layers::dimmed(&paint.shown, u16::from(solid) + 1);
+                    let both = mixed.rgba.iter_mut().zip(&over.rgba);
+                    both.for_each(|(under, over)| *under = under.saturating_add(*over));
+                    save(mixed, &format!("-{ms:03}"));
+                }
+                save(paint.shown, "");
             }
         }
     }

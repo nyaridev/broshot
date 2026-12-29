@@ -78,7 +78,7 @@ impl Says {
 }
 
 // ── Private helpers ───────────────────────
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 fn pretend(c: &mut Card, theme: Theme, warning: bool) {
     let picture = Arc::new(crate::fake::screenshot(3));
     let path = Some(PathBuf::from("C:/path/to/Screenshots/2026/06/Firefox_2026-06-15_14-05-09.png"));

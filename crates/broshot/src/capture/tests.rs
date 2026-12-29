@@ -10,7 +10,7 @@ use windows_sys::Win32::Foundation::{GENERIC_ALL, HWND, LPARAM};
 use windows_sys::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_RIGHT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, PostMessageW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    FindWindowW, GetLayeredWindowAttributes, PostMessageW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
 };
 
 use super::*;
@@ -23,6 +23,12 @@ struct Hidden {
     events: Receiver<Event>,
     _folder: tempfile::TempDir,
     desktop: Picture,
+}
+
+/// One test after the other: a desktop has one selection at a time.
+fn turn() -> impl Drop {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Puts the calling thread on the tests' own desktop. The capture thread does it too, so no test ever shows a selection.
@@ -54,7 +60,11 @@ impl Hidden {
 
     /// The selection's window, once it's there; none once it's gone.
     fn window(&self, open: bool) -> HWND {
-        let name: Vec<u16> = overlay::NAME.encode_utf16().chain([0]).collect();
+        self.named(overlay::NAME, open)
+    }
+
+    fn named(&self, name: &str, open: bool) -> HWND {
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
         let start = Instant::now();
         loop {
             // SAFETY: both texts end in a zero.
@@ -76,14 +86,57 @@ impl Hidden {
     }
 }
 
+/// The selection's own thread, without the capture's: how solid each window is while it comes and goes.
+#[test]
+fn a_selection_fades_in_and_out_and_none_does_when_nothing_may_move() {
+    let _turn = turn();
+    hide();
+    let picture = paint::tests::desktop(640, 400);
+    let mut frames = Vec::new();
+    for fades in [true, false] {
+        let stage = Stage { fades, ..stage() };
+        let select = paint::tests::select(&picture, false);
+        let overlay = Overlay::open(Paint::new(picture.clone(), Ink::new(true)), select, stage).unwrap();
+        let pace = Pace::new();
+        let run = |window: HWND, goes_on: &dyn Fn() -> bool| {
+            let mut seen = vec![solid(window)];
+            while goes_on() {
+                pace.wait(overlay::due());
+                // SAFETY: a message of this thread's queue.
+                step(|message| _ = unsafe { DispatchMessageW(message) });
+                seen.extend(Some(solid(window)).filter(|now| *now != 0));
+            }
+            seen
+        };
+        frames.push(run(overlay.window(), &|| overlay::due().is_some()));
+        let under = overlay.under();
+        assert_eq!(under.is_null(), !fades);
+        overlay.close();
+        frames.push(run(under, &overlay::is_leaving));
+    }
+    let [comes, goes, at_once, gone_at_once] = &frames[..] else { panic!() };
+    assert!(comes[0] == 1 && comes.is_sorted() && comes.last() == Some(&255), "{comes:?}");
+    assert!(goes[0] == 255 && goes.is_sorted_by(|a, b| a >= b) && goes.last().unwrap() < &60, "{goes:?}");
+    assert!(comes.len() > 4 && goes.len() > 4, "{comes:?} {goes:?}");
+    assert_eq!((at_once, gone_at_once), (&vec![255], &vec![0]));
+}
+
+/// How solid a window is; 0 for one that's gone.
+fn solid(window: HWND) -> u8 {
+    let mut share = 0;
+    // SAFETY: a local that outlives the call; a window that's gone only answers no.
+    unsafe { GetLayeredWindowAttributes(window, null_mut(), &mut share, null_mut()) };
+    share
+}
+
 fn post(window: HWND, message: u32, wparam: usize, (x, y): (i32, i32)) {
     // SAFETY: a window that closed meanwhile only answers no.
     unsafe { PostMessageW(window, message, wparam, (y << 16 | x) as LPARAM) };
 }
 
-/// One after the other: a desktop has one selection at a time.
 #[test]
 fn a_selection_from_the_first_key_to_the_picture() {
+    let _turn = turn();
     let hidden = Hidden::new(1280, 800, settings::Capture::default());
 
     hidden.captures.take(Kind::Area);
@@ -96,6 +149,7 @@ fn a_selection_from_the_first_key_to_the_picture() {
     let area = Area { x: 200, y: 150, width: 400, height: 300 };
     assert_eq!(taken.picture, hidden.desktop.crop(area).unwrap(), "exactly what was on the screen");
     assert_eq!((taken.selected, taken.shot.width, taken.shot.height), (Some(area), 400, 300));
+    hidden.window(false);
 
     // Again, only with the keyboard.
     hidden.captures.take(Kind::Area);
@@ -105,11 +159,15 @@ fn a_selection_from_the_first_key_to_the_picture() {
         post(window, WM_KEYDOWN, usize::from(key), (0, 0));
     }
     assert_eq!(hidden.taken().selected, Some(Area { x: 100, y: 100, width: 3, height: 1 }));
+    hidden.window(false);
 
     // Escape takes nothing, and the next one opens all the same.
     hidden.captures.take(Kind::Area);
     post(hidden.window(true), WM_KEYDOWN, usize::from(VK_ESCAPE), (0, 0));
     assert!(matches!(hidden.events.recv_timeout(WAIT), Ok(Event::Cancelled)));
+    hidden.window(false);
+    // What's left of it fades by itself, and nothing stays on the screen.
+    hidden.named(overlay::UNDER, false);
     hidden.captures.take(Kind::Screen);
     let taken = hidden.taken();
     assert_eq!((taken.picture, taken.selected), (hidden.desktop.clone(), None));
@@ -121,6 +179,11 @@ fn a_selection_from_the_first_key_to_the_picture() {
     hidden.captures.take(Kind::Again);
     assert_eq!(hidden.taken().picture, hidden.desktop.crop(area).unwrap());
     assert!(start.elapsed() >= Duration::from_millis(900));
+}
+
+/// A 4K screen's.
+fn stage() -> Stage {
+    Stage { scales: vec![1.5], at: (0, 0), frame: Duration::from_secs(1) / 60, fades: true }
 }
 
 /// `cargo test --release -p broshot how_soon -- --ignored --nocapture`; the time to take the real screen comes on top
@@ -137,7 +200,7 @@ fn how_soon_a_selection_opens_on_a_4k_screen() {
         let paint = Paint::new(desktop.clone(), ink.clone());
         let ready = start.elapsed();
         let mut select = paint::tests::select(&desktop, false);
-        let overlay = Overlay::open(paint, select.clone(), vec![1.5], (0, 0)).unwrap();
+        let overlay = Overlay::open(paint, select.clone(), stage()).unwrap();
         println!("dimmed in {ready:?}, open in {:?}", start.elapsed());
         overlay.close();
         let mut paint = Paint::new(desktop.clone(), ink.clone());

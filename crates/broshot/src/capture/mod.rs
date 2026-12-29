@@ -4,6 +4,7 @@
 mod duplicate;
 pub mod keys;
 mod overlay;
+pub mod pace;
 mod paint;
 mod screens;
 mod select;
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 use std::ptr::null_mut;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use broshot_core::names::Shot;
 use broshot_core::settings::{self, Hotkeys, Theme};
@@ -23,12 +25,14 @@ use chrono::Local;
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
-    SetTimer, TranslateMessage, WM_APP, WM_HOTKEY, WM_TIMER,
+    DispatchMessageW, GetCursorPos, KillTimer, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW,
+    SPI_GETCLIENTAREAANIMATION, SetTimer, SystemParametersInfoW, TranslateMessage, WM_APP, WM_HOTKEY, WM_QUIT,
+    WM_TIMER,
 };
 
 pub use keys::{Heard, Kind, Standing, Standings, caps};
-use overlay::Overlay;
+use overlay::{Overlay, Stage};
+use pace::Pace;
 use paint::{Ink, Paint};
 use screens::Frozen;
 use select::Select;
@@ -121,6 +125,14 @@ fn ink_for(theme: Theme) -> (bool, Ink) {
     (dark, Ink::new(dark))
 }
 
+/// Whether Windows is told to move as little as it can.
+fn is_still() -> bool {
+    let mut moves = 1_i32;
+    // SAFETY: the answer is a number of four bytes, a local that outlives the call.
+    let known = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut moves).cast(), 0) };
+    known != 0 && moves == 0
+}
+
 /// Blue, green, red to red, green, blue.
 fn upright(mut picture: Picture) -> Picture {
     picture.rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
@@ -150,6 +162,8 @@ impl Work {
         if self.open.is_some() {
             return;
         }
+        pace::hurry(true);
+        overlay::clear();
         let (frozen, windows) = match self.freeze() {
             Ok(frozen) => frozen,
             Err(why) => return (self.tell)(Event::Failed(why)),
@@ -172,12 +186,14 @@ impl Work {
             let area = Area { x: inside.x + frozen.at.0, y: inside.y + frozen.at.1, ..inside };
             return self.tell_taken(&frozen.picture, inside, windows::filling(&windows, area), None);
         }
-        let (at, scales) = (frozen.at, frozen.screens.iter().map(|screen| screen.scale).collect());
+        let rate = frozen.screens.iter().map(|screen| screen.rate).max().unwrap_or(1);
+        let (at, frame) = (frozen.at, Duration::from_secs(1) / rate);
+        let scales = frozen.screens.iter().map(|screen| screen.scale).collect();
         if is_dark(self.config.theme) != self.ink.0 {
             self.ink = ink_for(self.config.theme);
         }
         let paint = Paint::new(frozen.picture, self.ink.1.clone());
-        match Overlay::open(paint, select, scales, at) {
+        match Overlay::open(paint, select, Stage { scales, at, frame, fades: !is_still() }) {
             Ok(overlay) => self.open = Some(Open { overlay, windows, at }),
             Err(why) => (self.tell)(Event::Failed(why)),
         }
@@ -243,10 +259,15 @@ impl Work {
     /// The selection ended, with an area or without.
     fn close(&mut self, taken: Option<Area>) {
         let Some(open) = self.open.take() else { return };
-        let bgr = open.overlay.close();
-        let Some(inside) = taken.and_then(|area| area.within(bgr.area())) else { return (self.tell)(Event::Cancelled) };
-        let area = Area { x: inside.x + open.at.0, y: inside.y + open.at.1, ..inside };
-        self.tell_taken(&bgr, inside, windows::shown_in(&open.windows, area), Some(area));
+        // First the screenshot, then what's left on the screen.
+        open.overlay.look(|bgr| {
+            let Some(inside) = taken.and_then(|area| area.within(bgr.area())) else {
+                return (self.tell)(Event::Cancelled);
+            };
+            let area = Area { x: inside.x + open.at.0, y: inside.y + open.at.1, ..inside };
+            self.tell_taken(bgr, inside, windows::shown_in(&open.windows, area), Some(area));
+        });
+        open.overlay.close();
     }
 }
 
@@ -261,43 +282,65 @@ fn with_work(act: impl FnOnce(&mut Work)) {
     });
 }
 
+fn hear(message: &MSG, asks: &Receiver<Ask>) {
+    match message.message {
+        WM_HOTKEY if message.hwnd.is_null() => {
+            if let Some(kind) = Kind::pressed(message.wParam) {
+                with_work(|work| work.ask(kind));
+            }
+        }
+        WM_TIMER if message.hwnd.is_null() => with_work(|work| {
+            if work.waiting.is_some_and(|(_, timer)| timer == message.wParam)
+                && let Some(kind) = work.forget_wait()
+            {
+                work.take(kind);
+            }
+        }),
+        WM_APP if message.hwnd.is_null() => {
+            for ask in asks.try_iter() {
+                with_work(|work| match ask {
+                    Ask::Config(config) => work.use_config(*config),
+                    Ask::Take(kind) => work.ask(kind),
+                    Ask::Listen(on) => work.listen(on),
+                });
+            }
+        }
+        // SAFETY: a message of this thread's queue.
+        _ => unsafe {
+            TranslateMessage(message);
+            DispatchMessageW(message);
+        },
+    }
+    // What the selection's window heard is dealt with once it has returned.
+    if let Some(end) = overlay::ended() {
+        with_work(|work| work.close(end));
+    }
+}
+
+/// Hears every message that waits, until the selection has something to show, and shows it. Only the newest place of the
+/// mouse is drawn that way, however many came. Says whether the thread goes on.
+fn step(mut hear: impl FnMut(&MSG)) -> bool {
+    let mut message = MSG::default();
+    // SAFETY: a local that outlives each call.
+    while unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+        if message.message == WM_QUIT {
+            return false;
+        }
+        hear(&message);
+        if overlay::due().is_some_and(|left| left.is_zero()) {
+            break;
+        }
+    }
+    overlay::frame();
+    true
+}
+
 fn run(work: Work, asks: &Receiver<Ask>) {
     WORK.set(Some(work));
-    let mut message = MSG::default();
-    // SAFETY: `message` is a local that outlives each call.
-    while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
-        match message.message {
-            WM_HOTKEY if message.hwnd.is_null() => {
-                if let Some(kind) = Kind::pressed(message.wParam) {
-                    with_work(|work| work.ask(kind));
-                }
-            }
-            WM_TIMER if message.hwnd.is_null() => with_work(|work| {
-                if work.waiting.is_some_and(|(_, timer)| timer == message.wParam)
-                    && let Some(kind) = work.forget_wait()
-                {
-                    work.take(kind);
-                }
-            }),
-            WM_APP if message.hwnd.is_null() => {
-                for ask in asks.try_iter() {
-                    with_work(|work| match ask {
-                        Ask::Config(config) => work.use_config(*config),
-                        Ask::Take(kind) => work.ask(kind),
-                        Ask::Listen(on) => work.listen(on),
-                    });
-                }
-            }
-            // SAFETY: the message `GetMessageW` just gave.
-            _ => unsafe {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
-            },
-        }
-        // What the selection's window heard is dealt with once it has returned.
-        if let Some(end) = overlay::ended() {
-            with_work(|work| work.close(end));
-        }
+    let pace = Pace::new();
+    while step(|message| hear(message, asks)) {
+        with_work(|work| pace::hurry(work.open.is_some() || overlay::is_leaving()));
+        pace.wait(overlay::due());
     }
 }
 
@@ -361,5 +404,7 @@ impl Captures {
     }
 }
 
+#[cfg(test)]
+mod measure;
 #[cfg(test)]
 mod tests;

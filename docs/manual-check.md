@@ -9,6 +9,9 @@ installer. Run it before a release, and after a change to the part it covers. `s
       click first. Three times in a row, too.
 - [ ] The selection reaches every monitor, also with different scaling on each. The magnifier and the size are right on
       both, and a selection across two monitors has no seam.
+- [ ] The screen dims softly as the selection opens and comes back softly after Escape and after a screenshot, without a
+      flash. Meanwhile a click or a letter already goes to the app under it. With animations off in Windows it's at once.
+- [ ] While a game engine or a render has the PC busy, the magnifier stays with the pointer, also with a quick mouse.
 - [ ] "Window" follows the window under the pointer, and leaves out its shadow.
 - [ ] The full screen is the one with the pointer. The last area is the same area again.
 - [ ] With "Show the mouse pointer" the pointer is there, at the right place and size.
