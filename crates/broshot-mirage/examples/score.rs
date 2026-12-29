@@ -1,6 +1,6 @@
 //! Scores what Mirage reads, through the same code the app uses. For a change of engine, model or how pictures are cut.
 //!
-//! cargo run --release -p broshot-mirage --example score -- <folder>
+//! cargo run --release -p broshot-mirage --example score -- <folder> [helpers: 2, as when somebody waits]
 //!
 //! The folder holds pictures and `truth.json`, `{ "<picture's name>": "<its text>" }`.
 
@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use broshot_core::mirage::{self, helper::Helper};
+use broshot_core::mirage::{self, Go, helper::Helper};
 use broshot_core::{Picture, search};
 
 /// How many of `wanted`'s words are in `had`, in percent, each as often as it's there.
@@ -31,7 +31,9 @@ fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     // The helper is built beside the examples' folder.
     let program = std::env::current_exe().unwrap().parent().unwrap().join("../broshot-mirage.exe");
-    let mut helper = Helper::new(program, vec![root.join("engine").display().to_string()]);
+    let count = std::env::args().nth(2).map_or(2, |count| count.parse().expect("how many helpers"));
+    let one = |_| Helper::new(program.clone(), vec![root.join("engine").display().to_string()]);
+    let mut helpers: Vec<Helper> = (0..count).map(one).collect();
     let truth = std::fs::read_to_string(folder.join("truth.json")).unwrap();
     let truth: BTreeMap<String, String> = serde_json::from_str(&truth).unwrap();
     for (name, truth) in truth {
@@ -44,7 +46,7 @@ fn main() {
                 first.get_or_insert_with(|| (start.elapsed(), reading.lines.len()));
             }
         };
-        let reading = mirage::read(&picture, &mut helper, || true, so_far).unwrap().unwrap();
+        let reading = mirage::read(&picture, &mut helpers, || Go::Hurry, so_far).unwrap().unwrap();
         let took = start.elapsed();
         let seen = seen.unwrap_or(took);
         let (soon, lines) = first.unwrap_or((took, reading.lines.len()));

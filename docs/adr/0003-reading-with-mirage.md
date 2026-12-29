@@ -29,6 +29,9 @@ Mirage was made for photos of about a megapixel. A 4K screenshot is eight times 
 - **`dense_text` is on for the pieces,** and text surer than 0.3 is kept, an object surer than 0.4.
 - **Tags leave out vague objects** ("text", "button", "screen"), which are on every screenshot.
 - **Four threads:** 3.4 s where one takes 10 s. More are hardly faster and use much more processor time.
+- **Two helpers side by side while somebody waits:** for the screenshot that's open, or for text that goes to the clipboard.
+  Each reads a piece of its own, which more threads in one helper can't do. What nobody waits for has one, and so has a PC
+  with fewer than eight threads.
 
 ## Measured
 
@@ -49,10 +52,17 @@ each word, which forgives accents and small slips.
 | Code, 1920 × 1080, text in 1 piece | 1.0 s | with all of it | 5.2–5.9 s |
 | Desktop, 3840 × 2160, 12 pieces | 0.7–0.8 s | 2.4–2.5 s | 19–21 s |
 
+**Pages full of text,** by the same example with one and with two helpers. Both read the same words:
+
+| Picture | One helper | Two |
+|---|---|---|
+| Page, 1920 × 1080, 40 full lines | 10.3 s | 4.7 s |
+| Page, 1280 × 720, 27 full lines | 2.4 s | 1.5 s |
+
 - **Objects, scene and description** take 0.35–0.5 s. On photos and drawings they name simple things ("red triangle",
   "sky"). On screenshots of apps they mostly say "text" or "button", and a description like "White screen with black text
   blocks".
-- **Memory:** about 105 MB while it reads, none a minute later. Loading takes 21 ms.
+- **Memory:** about 105 MB for each helper while it reads, none a minute later. Loading takes 21 ms.
 
 **Polish:** the model reads most words but often drops the accents ("ł" as "t" or "l"). Naming the language, giving it
 keywords and enlarging the picture changed nothing. Larger pieces and `dense_text` helped. So the search takes a word

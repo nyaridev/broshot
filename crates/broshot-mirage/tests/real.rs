@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use broshot_core::Picture;
-use broshot_core::mirage::{self, Engine, helper::Helper};
+use broshot_core::mirage::{self, Engine, Go, helper::Helper};
 use broshot_core::search;
 use broshot_core::text::Fonts;
 
@@ -31,8 +31,12 @@ fn the_helper_reads_a_picture() {
         fonts.draw(&mut picture, line, (60.0, 60.0 + i as f32 * 90.0), 34.0, INK);
     }
 
-    let mut helper = Helper::new(env!("CARGO_BIN_EXE_broshot-mirage").into(), vec![folder.display().to_string()]);
-    let reading = mirage::read(&picture, &mut helper, || true, |_| {}).unwrap().unwrap();
+    // Two side by side, as when somebody waits.
+    let one = || Helper::new(env!("CARGO_BIN_EXE_broshot-mirage").into(), vec![folder.display().to_string()]);
+    let mut helpers = [one(), one()];
+    let reading = mirage::read(&picture, &mut helpers, || Go::Hurry, |_| {}).unwrap().unwrap();
+    assert!(helpers.iter().all(Helper::is_running));
+    let [helper, _] = &mut helpers;
     let text = reading.text();
     for wanted in ["invoice 48210 lighthouse", "quick brown jumps lazy seventeen wizards study", "łódź kraków gdańsk"]
     {

@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 use chrono::{DateTime, Local};
 
 use crate::catalog::{Catalog, Entry, Found, New, State};
-use crate::mirage::{self, Engine, Reading};
+use crate::mirage::{self, Engine, Go, Reading};
 use crate::names::Shot;
 use crate::picture::Format;
 use crate::search::{Index, Match};
@@ -176,13 +176,14 @@ pub fn add(catalog: &mut Catalog, path: &Path, shot: &Shot, waiting: bool, rules
 }
 
 /// Reads the next screenshot that waits for Mirage, `first` before the others. Gives its id; none when nothing waits or
-/// `go_on` said no. `so_far` hears of which one it reads what, from the start on; only all of it is kept.
-pub fn read_next(
+/// `go_on`, which is asked about that one, said to stop. `so_far` hears of which one it reads what, from the start on; only
+/// all of it is kept.
+pub fn read_next<E: Engine + Send>(
     catalog: &mut Catalog,
-    engine: &mut dyn Engine,
+    engines: &mut [E],
     rules: &[Rule],
     first: Option<i64>,
-    go_on: impl FnMut() -> bool,
+    mut go_on: impl FnMut(i64) -> Go,
     mut so_far: impl FnMut(i64, &Reading),
 ) -> Result<Option<i64>, String> {
     let Some(entry) = catalog.next_waiting(first)? else { return Ok(None) };
@@ -204,7 +205,8 @@ pub fn read_next(
     }
     so_far(entry.id, &Reading::default());
     let so_far = |reading: &Reading| so_far(entry.id, reading);
-    let read = Picture::read(&entry.path).and_then(|picture| mirage::read(&picture, engine, go_on, so_far));
+    let read =
+        Picture::read(&entry.path).and_then(|picture| mirage::read(&picture, engines, || go_on(entry.id), so_far));
     match read {
         Ok(None) => return Ok(None),
         Ok(Some(reading)) => {
@@ -395,10 +397,18 @@ mod tests {
         let rules = [Rule { find: "faktura".into(), tag: "invoice".into() }];
         add(&mut home.catalog, &path, &shot, true, &rules).unwrap();
         assert_eq!(home.catalog.entries().unwrap()[0].tags, ["mail"], "known before it's read");
-        assert_eq!(read_next(&mut home.catalog, &mut Hello(true), &rules, None, || false, |_, _| {}), Ok(None));
-        assert!(read_next(&mut home.catalog, &mut Hello(false), &rules, None, || true, |_, _| {}).unwrap().is_some());
-        assert!(read_next(&mut home.catalog, &mut Hello(true), &rules, None, || true, |_, _| {}).unwrap().is_some());
-        assert_eq!(read_next(&mut home.catalog, &mut Hello(true), &rules, None, || true, |_, _| {}), Ok(None));
+        assert_eq!(read_next(&mut home.catalog, &mut [Hello(true)], &rules, None, |_| Go::Stop, |_, _| {}), Ok(None));
+        assert!(
+            read_next(&mut home.catalog, &mut [Hello(false)], &rules, None, |_| Go::Calmly, |_, _| {})
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            read_next(&mut home.catalog, &mut [Hello(true)], &rules, None, |_| Go::Calmly, |_, _| {})
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(read_next(&mut home.catalog, &mut [Hello(true)], &rules, None, |_| Go::Calmly, |_, _| {}), Ok(None));
         assert_eq!(home.catalog.entries().unwrap()[0].tags, ["invoice", "mail"]);
         tag_again(&mut home.catalog, &[]).unwrap();
         assert_eq!(home.catalog.entries().unwrap()[0].tags, ["mail"]);
@@ -420,11 +430,11 @@ mod tests {
         // It stops after the first piece: asked to, then because the engine crashed.
         for crashes in [false, true] {
             let (mut asked, mut told) = (0, Vec::new());
-            let go_on = || {
+            let go_on = |_| {
                 asked += 1;
-                crashes || asked < 3
+                if crashes || asked < 3 { Go::Calmly } else { Go::Stop }
             };
-            let mut engine = Stops { after: if crashes { 2 } else { 9 } };
+            let mut engine = [Stops { after: if crashes { 2 } else { 9 } }];
             let done = read_next(&mut home.catalog, &mut engine, &[], None, go_on, |id, so_far| {
                 told.push((id, so_far.clone()))
             });
@@ -471,7 +481,8 @@ mod tests {
         fs::write(&path, Picture::filled(30, 30, [1, 2, 3, 255]).encode(Format::Png, 90).unwrap()).unwrap();
         fs::remove_file(&other).unwrap();
         let mut rounds = 0;
-        while read_next(&mut home.catalog, &mut Hello(true), &[], None, || true, |_, _| {}).unwrap().is_some() {
+        while read_next(&mut home.catalog, &mut [Hello(true)], &[], None, |_| Go::Calmly, |_, _| {}).unwrap().is_some()
+        {
             rounds += 1;
             assert!(rounds < 10, "it's read over and over");
         }

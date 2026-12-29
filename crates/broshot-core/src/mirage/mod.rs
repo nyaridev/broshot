@@ -6,6 +6,11 @@ mod answer;
 pub mod helper;
 
 // ── Imports ───────────────────────────────
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::mpsc::channel;
+use std::thread;
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -25,6 +30,8 @@ const TEXT_SURE: f32 = 0.3;
 const OBJECT_SURE: f32 = 0.4;
 /// How much of the smaller of two boxes the other covers when they're the same line or object.
 const SAME: f32 = 0.5;
+/// How often a calm reading looks whether somebody waits for it now. A piece full of text takes seconds.
+const LOOK: Duration = Duration::from_millis(100);
 
 // ── Types ─────────────────────────────────
 /// Left, top, right and bottom, in the picture's pixels.
@@ -63,6 +70,16 @@ pub struct Reading {
 pub trait Engine {
     /// Looks at `width` by `height` pixels of red, green and blue; the answer is JSON.
     fn describe(&mut self, rgb: &[u8], width: u32, height: u32, options: &str) -> Result<String, String>;
+}
+
+/// How a reading goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Go {
+    Stop,
+    /// One piece after the other, as nobody waits for it.
+    Calmly,
+    /// As fast as it can.
+    Hurry,
 }
 
 // ── Private helpers ───────────────────────
@@ -212,49 +229,73 @@ pub fn pieces(width: u32, height: u32) -> Vec<Area> {
     down.iter().flat_map(|y| across.iter().map(|x| piece(*x, *y))).collect()
 }
 
-/// Reads all of `picture` with `engine`. `go_on` is asked before each piece, and stops it by answering no. `so_far` hears
-/// what's known after each piece but the last: first the objects and the description, then more and more lines, each as it
-/// stays.
-pub fn read(
+/// Reads all of `picture`: with the first of `engines`, or with all of them side by side while there's a hurry. `go_on` is
+/// asked before each piece. `so_far` hears what's known after each piece but the last: the objects and the description, and
+/// more and more lines, each as it stays.
+pub fn read<E: Engine + Send>(
     picture: &Picture,
-    engine: &mut dyn Engine,
-    mut go_on: impl FnMut() -> bool,
+    engines: &mut [E],
+    mut go_on: impl FnMut() -> Go,
     mut so_far: impl FnMut(&Reading),
 ) -> Result<Option<Reading>, String> {
-    let mut ask = |area: Area, options: serde_json::Value| -> Result<Option<Answer>, String> {
-        if !go_on() {
-            return Ok(None);
-        }
-        let said = engine.describe(&picture.rgb(area), area.width, area.height, &options.to_string())?;
-        Answer::read(&said, area).map(Some)
-    };
     let mut reading = Reading::default();
     if flat(picture, picture.area()) {
         return Ok(Some(reading));
     }
-    let whole = json!({ "sections": ["scene", "objects", "reasoning"], "fields": ["bbox", "score"] });
-    let Some(seen) = ask(picture.area(), whole)? else { return Ok(None) };
-    reading.objects = merge_objects(seen.objects);
-    (reading.scene, reading.description) = (seen.scene, seen.description);
-    so_far(&reading);
-    let mut lines = Vec::new();
-    let mut pieces = pieces(picture.width, picture.height);
-    pieces.retain(|piece| !flat(picture, *piece));
-    for (at, piece) in pieces.iter().enumerate() {
-        let text = json!({
-            "sections": ["text"], "fields": ["bbox", "score"], "dense_text": true, "max_text_lines": 200,
-            "max_tokens": 1536,
-        });
-        let Some(found) = ask(*piece, text)? else { return Ok(None) };
-        lines.extend(found.lines.into_iter().filter(|line| line.score >= TEXT_SURE));
-        let left = &pieces[at + 1..];
-        if !left.is_empty() {
-            reading.lines = settled(merge_lines(lines.clone()), left);
-            so_far(&reading);
+    let whole = json!({ "sections": ["scene", "objects", "reasoning"], "fields": ["bbox", "score"] }).to_string();
+    let text = json!({
+        "sections": ["text"], "fields": ["bbox", "score"], "dense_text": true, "max_text_lines": 200,
+        "max_tokens": 1536,
+    });
+    let text = text.to_string();
+    // The whole picture first, for its objects, then the pieces with something in them.
+    let mut areas = pieces(picture.width, picture.height);
+    areas.retain(|piece| !flat(picture, *piece));
+    areas.insert(0, picture.area());
+    let mut found: Vec<Option<Vec<Line>>> = vec![None; areas.len()];
+    thread::scope(|threads| {
+        let (tell, told) = channel();
+        let mut free: Vec<&mut E> = engines.iter_mut().rev().collect();
+        let (mut next, mut busy) = (0, 0);
+        while found.contains(&None) {
+            while next < areas.len() && !free.is_empty() {
+                match go_on() {
+                    Go::Stop => return Ok(None),
+                    Go::Calmly if busy > 0 => break,
+                    _ => {}
+                }
+                let (tell, at, area) = (tell.clone(), next, areas[next]);
+                let engine = free.pop().expect("one is free");
+                let options = if at == 0 { &whole } else { &text };
+                threads.spawn(move || {
+                    let look = || engine.describe(&picture.rgb(area), area.width, area.height, options);
+                    // A crash is passed on below: without a word from here that would wait forever.
+                    let said = catch_unwind(AssertUnwindSafe(look));
+                    let _ = tell.send((at, engine, said));
+                });
+                (next, busy) = (next + 1, busy + 1);
+            }
+            // While another could help, it looks whether somebody has come to wait.
+            let could_help = next < areas.len() && !free.is_empty();
+            let heard = if could_help { told.recv_timeout(LOOK).ok() } else { told.recv().ok() };
+            let Some((at, engine, said)) = heard else { continue };
+            free.push(engine);
+            busy -= 1;
+            let answer = Answer::read(&said.unwrap_or_else(|crash| resume_unwind(crash))?, areas[at])?;
+            if at == 0 {
+                reading.objects = merge_objects(answer.objects);
+                (reading.scene, reading.description) = (answer.scene, answer.description);
+            }
+            let lines = if at == 0 { Vec::new() } else { answer.lines };
+            found[at] = Some(lines.into_iter().filter(|line| line.score >= TEXT_SURE).collect());
+            let left: Vec<Area> = (1..areas.len()).filter(|at| found[*at].is_none()).map(|at| areas[at]).collect();
+            reading.lines = settled(merge_lines(found.iter().flatten().flatten().cloned().collect()), &left);
+            if found.contains(&None) {
+                so_far(&reading);
+            }
         }
-    }
-    reading.lines = merge_lines(lines);
-    Ok(Some(reading))
+        Ok(Some(reading))
+    })
 }
 
 impl Reading {
@@ -279,6 +320,9 @@ impl Reading {
 
 #[cfg(test)]
 mod tests {
+    use std::slice::from_mut;
+    use std::sync::Barrier;
+
     use super::*;
 
     fn line(text: &str, area: Bounds) -> Line {
@@ -383,7 +427,9 @@ mod tests {
             Vec::new(),
         );
         let mut heard = Vec::new();
-        let reading = read(&half_empty(), &mut engine, || true, |so_far| heard.push(so_far.clone())).unwrap().unwrap();
+        let reading = read(&half_empty(), from_mut(&mut engine), || Go::Calmly, |so_far| heard.push(so_far.clone()))
+            .unwrap()
+            .unwrap();
         assert_eq!(heard, [Reading { lines: Vec::new(), ..reading.clone() }], "the objects come before the text");
         assert_eq!(engine.1, [(2700, 200), (987, 200)], "the empty pieces are skipped");
         assert_eq!(
@@ -458,7 +504,8 @@ mod tests {
         let count = lines.len();
         let mut engine = Cut { lines, left: pieces(width, height) };
         let mut heard: Vec<Reading> = Vec::new();
-        let whole = read(&picture, &mut engine, || true, |so_far| heard.push(so_far.clone())).unwrap().unwrap();
+        let whole =
+            read(&picture, from_mut(&mut engine), || Go::Calmly, |so_far| heard.push(so_far.clone())).unwrap().unwrap();
         assert_eq!(heard.len(), pieces(width, height).len(), "after the objects and after each piece but the last");
         assert_eq!(whole.lines.len(), count);
         assert!(heard[1].lines.len() > 10, "the first piece's own lines show at once");
@@ -469,14 +516,52 @@ mod tests {
         }
     }
 
+    /// Says the number that a piece begins with, once as many look at one as `meet` says.
+    struct Numbers<'a> {
+        meet: Option<&'a Barrier>,
+        asked: usize,
+    }
+
+    impl Engine for Numbers<'_> {
+        fn describe(&mut self, rgb: &[u8], _: u32, _: u32, options: &str) -> Result<String, String> {
+            self.asked += 1;
+            self.meet.map(Barrier::wait);
+            let text = if options.contains("dense_text") {
+                json!([{ "string": format!("piece {}", rgb[0]), "bbox": [200, 200, 600, 300], "score": 0.9 }])
+            } else {
+                json!([])
+            };
+            Ok(json!({ "text": text, "reasoning": "lang: en | three numbers | a test" }).to_string())
+        }
+    }
+
+    #[test]
+    fn two_read_side_by_side_only_in_a_hurry_and_find_the_same() {
+        let mut picture = Picture::filled(2700, 200, [255; 4]);
+        let pieces = pieces(2700, 200);
+        for (at, piece) in pieces.iter().enumerate() {
+            picture.rgba[piece.x as usize * 4] = at as u8;
+        }
+        assert_eq!(pieces.len(), 3, "with the look at all of it that's twice for each of two");
+        let (meet, mut texts) = (Barrier::new(2), Vec::new());
+        for (go, meet, asked) in [(Go::Hurry, Some(&meet), [2, 2]), (Go::Calmly, None, [4, 0])] {
+            let mut engines = [0, 1].map(|_| Numbers { meet, asked: 0 });
+            let reading = read(&picture, &mut engines, || go, |_| {}).unwrap().unwrap();
+            assert_eq!(engines.iter().map(|one| one.asked).collect::<Vec<_>>(), asked, "{go:?}");
+            texts.push(reading);
+        }
+        assert_eq!(texts[0].text(), "piece 0\npiece 1\npiece 2");
+        assert_eq!(texts[0], texts[1]);
+    }
+
     #[test]
     fn an_empty_picture_asks_nothing_and_a_stop_is_heard() {
         let mut engine = Saved(Vec::new(), Vec::new());
         assert_eq!(
-            read(&Picture::filled(900, 900, [3; 4]), &mut engine, || true, |_| {}),
+            read(&Picture::filled(900, 900, [3; 4]), from_mut(&mut engine), || Go::Calmly, |_| {}),
             Ok(Some(Reading::default()))
         );
-        assert_eq!(read(&half_empty(), &mut engine, || false, |_| {}), Ok(None));
+        assert_eq!(read(&half_empty(), from_mut(&mut engine), || Go::Stop, |_| {}), Ok(None));
         assert!(engine.1.is_empty());
     }
 }

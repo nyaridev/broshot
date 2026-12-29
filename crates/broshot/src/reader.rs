@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use broshot_core::catalog::Catalog;
 use broshot_core::mirage::helper::Helper;
-use broshot_core::mirage::{self, Reading};
+use broshot_core::mirage::{self, Go, Reading};
 use broshot_core::settings::Settings;
 use broshot_core::tags::Rule;
 use broshot_core::{library as shelf, tags};
@@ -25,6 +26,9 @@ use crate::{config, library, viewer};
 // ── Constants ─────────────────────────────
 /// How long the engine stays ready after its last screenshot. It takes 105 MB, and 20 ms to come back.
 const REST: Duration = Duration::from_secs(60);
+/// The second engine is for when somebody waits, on a PC with this many threads: each takes four
+/// (docs/adr/0003-reading-with-mirage.md).
+const ENOUGH: usize = 8;
 
 // ── Types ─────────────────────────────────
 /// What the reader goes by.
@@ -77,7 +81,7 @@ struct Live {
 struct Work {
     window: AppHandle<App>,
     dir: PathBuf,
-    helper: Helper,
+    helpers: Vec<Helper>,
     between: Between,
     now: Rules,
 }
@@ -91,10 +95,10 @@ impl Work {
     fn read_now(&mut self, now: Now) {
         let go_on = || {
             pace::stand_back();
-            true
+            Go::Hurry
         };
         let reading = to_its_end(|| {
-            let reading = mirage::read(&now.shot.picture, &mut self.helper, go_on, |_| {})?;
+            let reading = mirage::read(&now.shot.picture, &mut self.helpers, go_on, |_| {})?;
             let reading = reading.ok_or("Mirage stopped before the end.")?;
             // So it isn't read twice. A reading that can't be kept is still the one that was asked for.
             if let Some(path) = &now.path
@@ -133,12 +137,16 @@ impl Work {
         let read = to_its_end(|| {
             let mut catalog = Catalog::open(&self.dir)?;
             while !asked.load(Ordering::SeqCst) {
-                let go_on = || {
+                let go_on = |id| {
                     pace::stand_back();
-                    !asked.load(Ordering::SeqCst)
+                    match *held(&open) {
+                        _ if asked.load(Ordering::SeqCst) => Go::Stop,
+                        Some(open) if open == id => Go::Hurry,
+                        _ => Go::Calmly,
+                    }
                 };
                 let first = *held(&open);
-                let read = shelf::read_next(&mut catalog, &mut self.helper, &self.now.rules, first, go_on, tell);
+                let read = shelf::read_next(&mut catalog, &mut self.helpers, &self.now.rules, first, go_on, tell);
                 *held(&so_far) = None;
                 let Some(id) = read? else { break };
                 self.window.update(move |s, _| library::was_read(s, id));
@@ -160,10 +168,10 @@ impl Work {
 
     fn run(mut self, asks: &Receiver<Ask>) {
         loop {
-            let ask = if self.helper.is_running() {
+            let ask = if self.helpers.iter().any(Helper::is_running) {
                 match asks.recv_timeout(REST) {
                     Err(RecvTimeoutError::Timeout) => {
-                        self.helper.rest();
+                        self.helpers.iter_mut().for_each(Helper::rest);
                         continue;
                     }
                     ask => ask.ok(),
@@ -183,7 +191,7 @@ impl Work {
                             self.tag_again();
                         }
                         if !self.now.on {
-                            self.helper.rest();
+                            self.helpers.iter_mut().for_each(Helper::rest);
                         }
                     }
                     Ask::Look => {}
@@ -203,11 +211,13 @@ impl Reader {
     pub fn start(window: AppHandle<App>, dir: PathBuf, settings: &Settings) -> Reader {
         let (asks, asked_for) = channel();
         let (program, engine) = config::mirage();
-        let helper = Helper::new(program, vec![engine.to_string_lossy().into_owned()]);
+        let count = if thread::available_parallelism().is_ok_and(|threads| threads.get() >= ENOUGH) { 2 } else { 1 };
+        let one = |_| Helper::new(program.clone(), vec![engine.to_string_lossy().into_owned()]);
+        let helpers = (0..count).map(one).collect();
         let between = Between::default();
         let rules = Rules { on: settings.mirage.on, rules: settings.mirage.rules.clone() };
-        let work = Work { window, dir, helper, between: between.clone(), now: rules.clone() };
-        let thread = std::thread::Builder::new().name("mirage".into()).spawn(move || work.run(&asked_for));
+        let work = Work { window, dir, helpers, between: between.clone(), now: rules.clone() };
+        let thread = thread::Builder::new().name("mirage".into()).spawn(move || work.run(&asked_for));
         if let Err(error) = thread {
             eprintln!("broshot: can't start reading: {error}");
             return Reader(None);
