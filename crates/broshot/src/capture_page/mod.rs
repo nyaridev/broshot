@@ -14,7 +14,7 @@ use crate::parts::press::{self, Face};
 use crate::parts::room::tiles;
 use crate::parts::{kinds, tile};
 use crate::shell::page;
-use crate::theme::{color, heading, hint, px, title, toned, words};
+use crate::theme::{color, heading, px, title, toned, words};
 use crate::{hotkeys, motion, viewer};
 
 // ── Constants ─────────────────────────────
@@ -80,12 +80,11 @@ pub fn view(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     // Two under two in a narrow window, never three and one.
     let columns = if s.room.columns(gap * 2.0, page::WIDE, BUTTON, small) < 4 { 2 } else { 4 };
     let ways = tiles(columns, (small, small), Kind::ALL.map(|kind| way(s, look, kind)).into());
+    let ways = ways.role("group").label("Take a screenshot");
     // It brings its own room, which goes when it does.
     let notice = hotkeys::notice(s, look).map(|notice| col().w_full().pb(gap).child(notice));
-    let head = col().w_full().gap(2.0).child(heading(look, "Take a screenshot"));
-    let head = head.child(hint(look, "Click one here, or press its keys in any app."));
-    let head = col().w_full().child(motion::fold(look, "hotkeys-notice", notice)).child(head);
-    let mut parts = vec![col().w_full().gap(small).child(head).child(ways), after::card(s, look, layer)];
+    let notice = motion::fold(look, "hotkeys-notice", notice);
+    let mut parts = vec![col().w_full().child(notice).child(ways), after::card(s, look, layer)];
     parts.extend(latest(s, look, gap));
     page::scrolling(s, look, View::Capture, page::WIDE, px(look, "--iro-space-5"), parts)
 }
